@@ -41,13 +41,72 @@ init.sh  → writes vps/secrets.env, home/secrets.env, clients.env
 1. Edit the three `config.env` files (domain, LAN IPs, router IP, topics, TZ). Commit.
 2. `./init.sh` — prompts for your password, generates secrets. Each sender gets one token that
    works on **both** servers, so the router can send the same request to either.
-3. VPS: copy `vps/` incl. `secrets.env` → `docker compose up -d`. Needs DNS + ports 80/443; Caddy does TLS.
-4. Home: copy `home/` incl. `secrets.env` → `docker compose up -d`.
-5. Router: configure HAProxy (below).
+3. VPS + home: set both hosts in `ansible/inventory.yml`, then `cd ansible && ansible-playbook deploy.yml`
+   (see [Deploy with Ansible](#deploy-with-ansible)). Or by hand: copy `vps/` / `home/` incl. `secrets.env` to
+   each host → `docker compose up -d`. The VPS needs DNS + ports 80/443; Caddy does TLS.
+4. Router: configure HAProxy (below).
 
 Adding a sender: append a `publisher:tk_…:name` entry (any `tk_` + 29 lowercase alphanumerics)
-to `NTFY_AUTH_TOKENS` in both `secrets.env` files, then `docker compose up -d` on both.
+to `NTFY_AUTH_TOKENS` in both `secrets.env` files, then re-run `deploy.yml` (or `docker compose up -d` on both).
 Adding a topic: just use it. Add it to `BACKFILL_TOPICS` if outage messages on it should reach the VPS later.
+
+## Deploy with Ansible
+
+Needs `ansible-core` on your machine; the hosts need only SSH and Python (preinstalled on Debian).
+Targets: **Debian 13+** (VPS) and **Raspberry Pi OS 13 “trixie”, 64-bit** (home). Older releases ship
+Podman 4.3, which has no Quadlet, and the playbook stops with a message.
+
+```sh
+cd ansible
+ansible-playbook deploy.yml            # both hosts; -l vps or -l home for one
+ansible-playbook upgrade.yml           # OS updates, one host at a time
+```
+
+`inventory.yml` sets each host's `compose_dir` (`vps` or `home`). Re-run `deploy.yml` after any change in
+that directory. It only restarts services when something changed.
+
+What `deploy.yml` does:
+
+- **Checks first.** The OS version, compose keys it can translate, and that the host ports from the compose file are
+  free. A port held by anything other than the stack user (an old `podman compose`/docker stack, nginx…) stops the
+  run and names the process.
+- **Rootless Podman.** The containers run as the unprivileged `ntfy` user (no login, files in `/srv/ntfy`).
+  If the compose file publishes ports below 1024 (VPS: 80/443), `net.ipv4.ip_unprivileged_port_start` is
+  lowered to the smallest one.
+- **Systemd via Quadlet.** The compose file is still the only place services are defined.
+  Each compose service becomes `~ntfy/.config/containers/systemd/<service>.container`, which runs as a user unit:
+  - `Restart=always`: a crash or `podman kill` brings the container back after 10 s.
+  - Health checks: `HealthOnFailure=kill` restarts ntfy when it's unhealthy. `Notify=healthy` makes dependents
+    (Caddy, backfill) wait until ntfy is healthy.
+  - Lingering plus `WantedBy=default.target` start everything at boot, without anyone logged in.
+  - A service you remove from the compose file is stopped, and its unit is deleted.
+  The playbook only translates the compose keys in use (image, command, restart, env_file, environment,
+  volumes, ports, healthcheck, depends_on). Any other key stops the run instead of being skipped.
+- **Files.** Bind mounts under `./data/` are runtime state: created empty on the host and never overwritten.
+  Every other mounted path (`Caddyfile`, `backfill/`) is copied from the repo.
+  `podman --env-file` keeps quotes as part of the value, but compose strips them. So the playbook
+  deploys `*.env` with the outer quotes removed. `secrets.env` gets mode 0600.
+- **Unattended security upgrades** are turned on.
+
+`upgrade.yml` runs a full `apt` upgrade and reboots only if Debian asks for it. It waits until all services are
+active again and removes unused images. Hosts go one at a time and it stops at the first failure, so both ntfy
+servers are never down together. To update ntfy, Caddy or Node, change the image tag in the compose file
+and run `deploy.yml`.
+
+Operating it on a host (as root):
+
+```sh
+alias nt='sudo -u ntfy XDG_RUNTIME_DIR=/run/user/$(id -u ntfy)'
+nt systemctl --user status ntfy caddy   # home: ntfy backfill
+nt journalctl --user -u ntfy -f
+nt systemctl --user restart caddy       # stop/start via systemctl; podman stop counts as a crash
+nt podman ps
+nt podman logs ntfy
+```
+
+Not handled by the playbook (do these yourself or ask your provider): a firewall (VPS: allow 22, 80, 443;
+home: 8080 from the router), SSH key-only login, and backups of `/srv/ntfy/data/lib` (user database).
+For HTTP/3, add `"443:443/udp"` to Caddy's ports.
 
 ## Router: HAProxy on OPNsense
 
@@ -215,7 +274,7 @@ Things to know:
    shell `monit status ntfy_selftest`. Delete the service afterwards.
    (Alternative: temporarily set `ntfy_space` to `space usage is greater than 1%`.)
 
-4. **Failover path**: on the VPS `docker compose stop ntfy` (or unplug the WAN), repeat step 1. The message
+4. **Failover path**: on the VPS `docker compose stop ntfy` (Ansible setup: `nt systemctl --user stop ntfy`) (or unplug the WAN), repeat step 1. The message
    arrives from the **home** server (**Services → HAProxy → Statistics** shows `vps` DOWN). Start the VPS
    again → within a minute a silent `[delayed HH:MM]` copy appears on the VPS plus a "reachable again" note on `relay`.
 

@@ -1,0 +1,294 @@
+# Deploys a compose directory (vps/ or home/, set per host as `compose_dir` in inventory.yml) as
+# rootless Podman containers managed by systemd (Quadlet). Debian 13+ / Raspberry Pi OS 13+ (64-bit).
+#
+# The compose file stays the single source of truth: each service is rendered into a Quadlet
+# .container unit, so systemd restarts it on failure and starts it at boot.
+#
+#   cd ansible && ansible-playbook deploy.yml            # all hosts
+#   cd ansible && ansible-playbook deploy.yml -l vps     # one host
+#
+# Bind mounts: ./data/... are runtime state (created empty, never overwritten); every other ./path
+# must exist in the compose directory and is copied to the host. *.env files are copied with outer
+# quotes removed. Requires only ansible-core on your machine. Run ../init.sh first.
+- name: Deploy compose stack (rootless podman + quadlet)
+  hosts: all
+  become: true
+
+  vars:
+    stack: ntfy                        # user, /srv/<stack>, podman network name
+    app_user: "{{ stack }}"
+    app_dir: "/srv/{{ stack }}"
+    src_dir: "{{ playbook_dir }}/../{{ compose_dir }}"
+    quadlet_dir: "{{ user.home }}/.config/containers/systemd"
+    user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ user.uid }}"
+
+    compose: "{{ lookup('file', src_dir + '/docker-compose.yml') | from_yaml }}"
+    services: "{{ compose.services }}"
+    supported_keys: [image, command, restart, env_file, environment, volumes, ports, healthcheck, depends_on]
+
+    bind_sources: "{{ services.values() | map(attribute='volumes', default=[]) | flatten
+                      | map('split', ':') | map('first') | select('match', '\\./') | unique }}"
+    state_dirs: "{{ bind_sources | select('match', '\\./data(/|$)') | list }}"
+    repo_paths: "{{ bind_sources | reject('in', state_dirs) | list }}"
+
+    # Host ports from "80:80", "127.0.0.1:8080:80", "443:443/udp"; container-only ports are skipped.
+    all_ports: "{{ services.values() | map(attribute='ports', default=[]) | flatten | map('string') | list }}"
+    port_re: '^(?:.*:)?([0-9]+)(?:-[0-9]+)?:[0-9-]+$'
+    tcp_ports: "{{ all_ports | reject('search', '/udp$') | map('regex_replace', '/tcp$', '')
+                   | select('search', ':') | map('regex_replace', port_re, '\\1') | map('int') | list }}"
+    udp_ports: "{{ all_ports | select('search', '/udp$') | map('regex_replace', '/udp$', '')
+                   | select('search', ':') | map('regex_replace', port_re, '\\1') | map('int') | list }}"
+    low_ports: "{{ (tcp_ports + udp_ports) | select('lt', 1024) | list }}"
+
+  pre_tasks:
+    - name: Check target is Debian / Raspberry Pi OS 13+ (Podman >= 5 for Quadlet)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution in ['Debian', 'Raspbian']
+          - ansible_facts.distribution_major_version | int >= 13
+        fail_msg: >-
+          Needs Debian 13 (trixie) based OS, found {{ ansible_facts.distribution }}
+          {{ ansible_facts.distribution_version }}. Debian 12 ships Podman 4.3, which has no Quadlet.
+
+    - name: Check compose_dir is set and secrets.env was generated
+      ansible.builtin.assert:
+        that:
+          - compose_dir is defined
+          - (src_dir + '/secrets.env') is file
+        fail_msg: "Set compose_dir for this host in inventory.yml, and run ./init.sh first."
+      delegate_to: localhost
+      become: false
+
+    - name: Check compose file only uses keys this playbook translates
+      ansible.builtin.assert:
+        that: item.value.keys() | difference(supported_keys) | length == 0
+        fail_msg: >-
+          Service '{{ item.key }}' uses unsupported compose keys
+          {{ item.value.keys() | difference(supported_keys) }}; extend templates/container.j2.
+        quiet: true
+      loop: "{{ services | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+
+    - name: Check bind-mount sources outside ./data exist in {{ compose_dir }}/
+      ansible.builtin.assert:
+        that: (src_dir + '/' + item[2:]) is exists
+        fail_msg: "{{ compose_dir }}/{{ item[2:] }} is mounted but missing. Only ./data/... is created on the host."
+        quiet: true
+      loop: "{{ repo_paths }}"
+      delegate_to: localhost
+      become: false
+
+    # Our own containers (owned by the stack user) may hold the ports, anything else may not.
+    - name: Look up stack user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ app_user }}"
+        fail_key: false
+
+    - name: Install ss (iproute2; missing on some minimal images)
+      ansible.builtin.apt:
+        name: iproute2
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Find listeners on the stack's host ports
+      ansible.builtin.command: "ss -Hlnpe --{{ item.split(':')[0] }} sport = :{{ item.split(':')[1] }}"
+      loop: "{{ (tcp_ports | map('string') | map('regex_replace', '^', 'tcp:'))
+                + (udp_ports | map('string') | map('regex_replace', '^', 'udp:')) }}"
+      register: listeners
+      changed_when: false
+
+    - name: Check host ports are free
+      ansible.builtin.assert:
+        that: conflicts | length == 0
+        fail_msg: |-
+          Ports needed by {{ compose_dir }}/docker-compose.yml ({{ (tcp_ports + udp_ports) | join(', ') }}) are already in use
+          by something other than user '{{ app_user }}'. Stop it first (old `podman compose` / docker stack,
+          podman-restart.service, nginx/apache...), then re-run:
+          {{ conflicts | join('\n') }}
+        quiet: true
+      vars:
+        owner_uid: "{{ ((ansible_facts.getent_passwd | default({}))[app_user] | default(['', 'none'], true))[1] }}"
+        conflicts: "{{ listeners.results | map(attribute='stdout_lines') | flatten
+                       | reject('search', '\\buid:' ~ owner_uid ~ '\\b') | list }}"
+
+  tasks:
+    # --- host ---------------------------------------------------------------------------------
+    - name: Install podman and helpers
+      ansible.builtin.apt:
+        name:
+          - podman
+          - passt              # rootless networking (keeps real client IPs, needed for ntfy rate limits)
+          - netavark
+          - aardvark-dns       # container name DNS (caddy -> ntfy:80)
+          - uidmap
+          - dbus-user-session  # user systemd manager for rootless units
+          - acl                # lets Ansible become the unprivileged user
+          - unattended-upgrades
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Enable automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"
+
+    - name: Allow unprivileged processes to bind ports >= {{ low_ports | min | default('-') }}
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-unprivileged-ports.conf
+        content: "net.ipv4.ip_unprivileged_port_start = {{ low_ports | min }}\n"
+        mode: "0644"
+      when: low_ports | length > 0
+      register: sysctl_conf
+
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-unprivileged-ports.conf
+      when: sysctl_conf.changed
+
+    # --- stack user ---------------------------------------------------------------------------
+    - name: Create stack user
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        shell: /usr/sbin/nologin
+        password: "!"
+        create_home: true
+      register: user
+
+    - name: Check subuid/subgid ranges exist (Debian's useradd adds them for regular users)
+      ansible.builtin.command: "grep -q '^{{ app_user }}:' /etc/subuid /etc/subgid"
+      changed_when: false
+
+    - name: Enable lingering (user services run without login and start at boot)
+      ansible.builtin.command: "loginctl enable-linger {{ app_user }}"
+      args:
+        creates: "/var/lib/systemd/linger/{{ app_user }}"
+
+    - name: Wait for the user's systemd manager
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ user.uid }}/bus"
+
+    # --- files --------------------------------------------------------------------------------
+    - name: Create app and state directories
+      ansible.builtin.file:
+        path: "{{ app_dir }}/{{ item[2:] }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0750"
+      loop: "{{ ['./'] + state_dirs }}"
+
+    # podman --env-file takes values literally, docker compose strips quotes: KEY='v' -> KEY=v
+    - name: Copy env files (quotes stripped)
+      ansible.builtin.copy:
+        content: "{{ lookup('file', item) | regex_replace(\"(?m)^([A-Za-z_]\\w*)=(['\\\"])(.*)\\2[ \\t]*$\", '\\1=\\3') }}\n"
+        dest: "{{ app_dir }}/{{ item | basename }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "{{ '0600' if 'secret' in item | basename else '0640' }}"
+      with_fileglob: "{{ src_dir }}/*.env"
+      no_log: "{{ 'secret' in item | basename }}"
+      diff: false
+      notify: restart stack
+
+    - name: Copy mounted files and directories from {{ compose_dir }}/
+      ansible.builtin.copy:
+        # trailing slash on a directory copies its contents into dest
+        src: "{{ src_dir }}/{{ item[2:] }}{{ '/' if (src_dir + '/' + item[2:]) is directory else '' }}"
+        dest: "{{ app_dir }}/{{ item[2:] }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+        directory_mode: "0750"
+      loop: "{{ repo_paths }}"
+      notify: restart stack
+
+    - name: Create quadlet directory
+      ansible.builtin.file:
+        path: "{{ user.home }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0755"
+      loop: [.config, .config/containers, .config/containers/systemd]
+
+    - name: Write network unit
+      ansible.builtin.copy:
+        dest: "{{ quadlet_dir }}/{{ stack }}.network"
+        content: |
+          # Generated by Ansible. Containers on this network resolve each other by service name.
+          [Network]
+          NetworkName={{ stack }}
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      notify: restart stack
+
+    - name: Write a container unit per compose service
+      ansible.builtin.template:
+        src: container.j2
+        dest: "{{ quadlet_dir }}/{{ item.key }}.container"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      loop: "{{ services | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+      vars:
+        name: "{{ item.key }}"
+        svc: "{{ item.value }}"
+      notify: restart stack
+
+    - name: Find container units
+      ansible.builtin.find:
+        paths: "{{ quadlet_dir }}"
+        patterns: "*.container"
+      register: units
+
+    # --- run as the stack user ----------------------------------------------------------------
+    - name: User services
+      become_user: "{{ app_user }}"
+      environment: "{{ user_env }}"
+      vars:
+        removed: "{{ units.files | map(attribute='path') | map('basename') | map('splitext') | map('first')
+                     | difference(services.keys()) }}"
+      block:
+        - name: Stop services removed from the compose file
+          ansible.builtin.systemd_service:
+            name: "{{ item }}.service"
+            state: stopped
+            scope: user
+          loop: "{{ removed }}"
+          failed_when: false
+
+        - name: Remove their units
+          ansible.builtin.file:
+            path: "{{ quadlet_dir }}/{{ item }}.container"
+            state: absent
+          loop: "{{ removed }}"
+          notify: restart stack
+
+        - name: Apply pending restarts
+          ansible.builtin.meta: flush_handlers
+
+        - name: Ensure services are running
+          ansible.builtin.systemd_service:
+            name: "{{ item }}.service"
+            state: started
+            daemon_reload: true
+            scope: user
+          loop: "{{ services.keys() | list }}"
+
+  handlers:
+    - name: Restart services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}.service"
+        state: restarted
+        daemon_reload: true
+        scope: user
+      loop: "{{ services.keys() | list }}"
+      become_user: "{{ app_user }}"
+      environment: "{{ user_env }}"
+      listen: restart stack
