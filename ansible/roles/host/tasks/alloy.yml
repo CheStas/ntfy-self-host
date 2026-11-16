@@ -1,0 +1,56 @@
+# Grafana Alloy: host metrics, local exporters and the whole journal (system + every container),
+# pushed to Prometheus/Loki. On the monitoring host straight to 127.0.0.1, elsewhere via ingest_url.
+- name: Grafana apt repository
+  ansible.builtin.deb822_repository:
+    name: grafana
+    uris: https://apt.grafana.com
+    suites: stable
+    components: main
+    signed_by: https://apt.grafana.com/gpg.key
+  register: grafana_repo
+
+- name: Install Alloy
+  ansible.builtin.apt:
+    name: alloy
+    update_cache: "{{ grafana_repo.changed }}"
+
+- name: Let Alloy read the journal
+  ansible.builtin.user:
+    name: alloy
+    groups: [systemd-journal]
+    append: true
+  notify: restart alloy
+
+- name: Alloy flags (local UI only, no usage reporting)
+  ansible.builtin.lineinfile:
+    path: /etc/default/alloy
+    regexp: '^CUSTOM_ARGS='
+    line: 'CUSTOM_ARGS="--server.http.listen-addr=127.0.0.1:12345 --disable-reporting"'
+  notify: restart alloy
+
+- name: Ingest token
+  ansible.builtin.copy:
+    dest: /etc/alloy/ingest-token
+    content: "{{ ingest_token }}"
+    owner: root
+    group: alloy
+    mode: "0640"
+  no_log: true
+  when: inventory_hostname != monitoring_host
+  notify: restart alloy
+
+- name: Alloy config
+  ansible.builtin.template:
+    src: config.alloy.j2
+    dest: /etc/alloy/config.alloy
+    owner: root
+    group: alloy
+    mode: "0640"
+    validate: alloy fmt %s
+  notify: restart alloy
+
+- name: Enable Alloy
+  ansible.builtin.systemd_service:
+    name: alloy
+    enabled: true
+    state: started

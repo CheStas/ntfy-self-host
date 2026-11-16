@@ -1,0 +1,2 @@
+# network_mode: host binds these directly (443/udp = HTTP/3).
+host_ports: [80, 443, 443/udp]

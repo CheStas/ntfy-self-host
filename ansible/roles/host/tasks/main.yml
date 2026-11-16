@@ -1,0 +1,69 @@
+# Everything that needs the real host (runs once per host, before the stacks).
+- name: Check target is Debian / Raspberry Pi OS 13+ (Podman >= 5 for Quadlet)
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution in ['Debian', 'Raspbian']
+      - ansible_facts.distribution_major_version | int >= 13
+    fail_msg: >-
+      Needs a Debian 13 (trixie) based OS, found {{ ansible_facts.distribution }}
+      {{ ansible_facts.distribution_version }}. Debian 12 ships Podman 4.3, which has no Quadlet.
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name:
+      - podman
+      - passt              # rootless networking (keeps real client IPs)
+      - netavark
+      - aardvark-dns       # container name DNS inside a stack
+      - uidmap
+      - dbus-user-session  # user systemd manager for rootless units
+      - acl                # lets Ansible become the unprivileged users
+      - iproute2           # ss, for the port checks
+      - nftables
+      - unattended-upgrades
+      - python3-debian     # Ansible's deb822_repository (Grafana repo for the agent)
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Enable automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    mode: "0644"
+
+# Rootless containers: low ports for the stacks that need them (Caddy: 80/443), and ping sockets
+# for every user (pasta forwards ICMP with them; blackbox probes). Debian usually sets the latter
+# already; set here so ICMP probes don't depend on it.
+- name: Sysctl for rootless containers
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-rootless.conf
+    content: |
+      net.ipv4.ping_group_range = {{ ping_group_range }}
+      {% if _low %}
+      net.ipv4.ip_unprivileged_port_start = {{ _low | min }}
+      {% endif %}
+    mode: "0644"
+  vars:
+    _low: "{{ host_ports | map(attribute='port') | select('lt', 1024) | list }}"
+  register: sysctl_conf
+
+- name: Apply sysctl
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/90-rootless.conf
+  when: sysctl_conf.changed
+
+- name: Firewall
+  ansible.builtin.import_tasks: firewall.yml
+  when: firewall_enabled
+
+- name: SSH
+  ansible.builtin.import_tasks: ssh.yml
+  when: ssh_harden
+
+- name: Fail2ban
+  ansible.builtin.import_tasks: fail2ban.yml
+  when: fail2ban_enabled
+
+- name: Agent (Grafana Alloy)
+  ansible.builtin.import_tasks: alloy.yml

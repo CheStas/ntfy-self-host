@@ -1,0 +1,259 @@
+# Deploys one stack (var `stack`) as rootless Podman + Quadlet units under its own user.
+#
+# Files: everything in stacks/<name>/ is copied to /srv/<user>/, except docker-compose.yml, stack.yml,
+# *.example and data/. *.j2 files are rendered (inventory vars available) and lose the suffix;
+# *.env files lose their outer quotes. ./data/... mounts are created empty and never overwritten.
+#
+# Restarts: any change writes /srv/<user>/.restart-pending; the stack restarts while that marker
+# exists. A run that fails half-way therefore still restarts on the next run.
+- name: "{{ stack }}: check host ports are free"
+  vars:
+    d: "{{ stack_defs[stack] }}"
+  block:
+    - name: "{{ stack }}: look up stack user"
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ d.user }}"
+        fail_key: false
+
+    - name: "{{ stack }}: find listeners on its ports"
+      ansible.builtin.command: "ss -Hlnpe --{{ item.proto }} sport = :{{ item.port }}"
+      loop: "{{ d.ports + [{'port': d.exporter_port | int, 'proto': 'tcp'}] }}"
+      loop_control: { label: "{{ item.proto }}/{{ item.port }}" }
+      register: listeners
+      changed_when: false
+
+    # Ports held by the stack's own user are its own containers (re-run), anything else is a conflict.
+    - name: "{{ stack }}: ports must be free or held by {{ d.user }}"
+      ansible.builtin.assert:
+        that: _conflicts | length == 0
+        fail_msg: |-
+          {{ stack }} needs {{ d.ports | map(attribute='port') | join(', ') }}, but they're in use by something
+          other than user '{{ d.user }}'. Stop it first (old compose/docker stack, podman-restart.service,
+          nginx/apache, another stack), then re-run:
+          {{ _conflicts | join('\n') }}
+        quiet: true
+      vars:
+        _uid: "{{ ((ansible_facts.getent_passwd | default({}))[d.user] | default(['', 'none'], true))[1] }}"
+        _conflicts: "{{ listeners.results | map(attribute='stdout_lines') | flatten
+                        | reject('search', '\\buid:' ~ _uid ~ '\\b') | list }}"
+
+- name: "{{ stack }}: deploy"
+  vars:
+    d: "{{ stack_defs[stack] }}"
+    services: "{{ d.compose.services }}"
+    app_user: "{{ d.user }}"
+    app_dir: "/srv/{{ d.user }}"
+    network: "{{ d.user }}"
+    quadlet_dir: "{{ user.home }}/.config/containers/systemd"
+    user_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ user.uid }}"
+    state_dirs: "{{ services.values() | map(attribute='volumes', default=[]) | flatten
+                    | map('split', ':') | map('first') | select('match', '\\./data(/|$)')
+                    | map('regex_replace', '^\\./', '') | unique | list }}"
+  block:
+    # --- user ---------------------------------------------------------------------------------
+    - name: "{{ stack }}: create user {{ app_user }}"
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        shell: /usr/sbin/nologin
+        password: "!"
+        create_home: true
+      register: user
+
+    - name: "{{ stack }}: check subuid/subgid ranges exist (Debian's useradd adds them for regular users)"
+      ansible.builtin.command: "grep -q '^{{ app_user }}:' /etc/subuid /etc/subgid"
+      changed_when: false
+
+    - name: "{{ stack }}: enable lingering (user services run without login and start at boot)"
+      ansible.builtin.command: "loginctl enable-linger {{ app_user }}"
+      args:
+        creates: "/var/lib/systemd/linger/{{ app_user }}"
+
+    - name: "{{ stack }}: wait for the user's systemd manager"
+      ansible.builtin.wait_for:
+        path: "/run/user/{{ user.uid }}/bus"
+
+    # --- files --------------------------------------------------------------------------------
+    - name: "{{ stack }}: list files in stacks/{{ stack }}"
+      ansible.builtin.find:
+        paths: "{{ d.dir }}"
+        recurse: true
+        hidden: true
+        excludes: [docker-compose.yml, stack.yml, "*.example"]
+      delegate_to: localhost
+      become: false
+      register: src_files
+
+    - name: "{{ stack }}: create directories"
+      ansible.builtin.file:
+        path: "{{ app_dir }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0750"
+      loop: "{{ (['.'] + state_dirs + _rels | map('dirname') | select | list) | unique }}"
+      vars:
+        _rels: "{{ src_files.files | map(attribute='path') | map('relpath', d.dir)
+                   | reject('match', 'data(/|$)') | list }}"
+      register: dirs
+
+    - name: "{{ stack }}: render templates"
+      ansible.builtin.template:
+        src: "{{ d.dir }}/{{ item }}"
+        dest: "{{ app_dir }}/{{ item | regex_replace('\\.j2$', '') }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "{{ '0600' if 'secret' in item else '0640' }}"
+      loop: "{{ _rels | select('match', '.*\\.j2$') | list }}"
+      vars:
+        _rels: "{{ src_files.files | map(attribute='path') | map('relpath', d.dir)
+                   | reject('match', 'data(/|$)') | list }}"
+      register: rendered
+      no_log: "{{ 'secret' in item }}"
+
+    - name: "{{ stack }}: copy env files (quotes stripped)"
+      ansible.builtin.copy:
+        content: "{{ lookup('file', d.dir ~ '/' ~ item) | dotenv_unquote }}\n"
+        dest: "{{ app_dir }}/{{ item }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "{{ '0600' if 'secret' in item else '0640' }}"
+      loop: "{{ _rels | select('match', '.*\\.env$') | list }}"
+      vars:
+        _rels: "{{ src_files.files | map(attribute='path') | map('relpath', d.dir)
+                   | reject('match', 'data(/|$)') | list }}"
+      register: envs
+      no_log: "{{ 'secret' in item }}"
+      diff: false
+
+    - name: "{{ stack }}: copy other files"
+      ansible.builtin.copy:
+        src: "{{ d.dir }}/{{ item }}"
+        dest: "{{ app_dir }}/{{ item }}"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0640"
+      loop: "{{ _rels | reject('match', '.*\\.(j2|env)$') | list }}"
+      vars:
+        _rels: "{{ src_files.files | map(attribute='path') | map('relpath', d.dir)
+                   | reject('match', 'data(/|$)') | list }}"
+      register: files
+
+    # --- units --------------------------------------------------------------------------------
+    - name: "{{ stack }}: create quadlet directory"
+      ansible.builtin.file:
+        path: "{{ user.home }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0755"
+      loop: [.config, .config/containers, .config/containers/systemd]
+
+    - name: "{{ stack }}: network unit"
+      ansible.builtin.copy:
+        dest: "{{ quadlet_dir }}/{{ network }}.network"
+        content: |
+          # Generated by Ansible. Containers of stack {{ stack }} resolve each other by service name.
+          [Network]
+          NetworkName={{ network }}
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      register: net_unit
+
+    - name: "{{ stack }}: a container unit per compose service"
+      ansible.builtin.template:
+        src: container.j2
+        dest: "{{ quadlet_dir }}/{{ item.key }}.container"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      loop: "{{ services | dict2items }}"
+      loop_control: { label: "{{ item.key }}" }
+      vars:
+        name: "{{ item.key }}"
+        svc: "{{ item.value }}"
+      register: units
+
+    - name: "{{ stack }}: podman-exporter unit (container metrics of this user)"
+      ansible.builtin.template:
+        src: podman-exporter.container.j2
+        dest: "{{ quadlet_dir }}/podman-exporter.container"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      register: exporter_unit
+
+    - name: "{{ stack }}: find existing units"
+      ansible.builtin.find:
+        paths: "{{ quadlet_dir }}"
+        patterns: ["*.container", "*.network"]
+      register: existing
+
+    # --- run as the stack user ----------------------------------------------------------------
+    - name: "{{ stack }}: services"
+      become_user: "{{ app_user }}"
+      environment: "{{ user_env }}"
+      vars:
+        all_services: "{{ services.keys() | list + ['podman-exporter'] }}"
+        wanted: "{{ all_services | map('regex_replace', '$', '.container') | list + [network ~ '.network'] }}"
+        removed: "{{ existing.files | map(attribute='path') | map('basename') | difference(wanted) }}"
+        changed: "{{ [dirs, rendered, envs, files, units, net_unit, exporter_unit]
+                     | map(attribute='changed', default=false) | select | list | length > 0
+                     or removed | length > 0 }}"
+      block:
+        - name: "{{ stack }}: mark restart pending"
+          ansible.builtin.file:
+            path: "{{ app_dir }}/.restart-pending"
+            state: touch
+            mode: "0600"
+          when: changed
+
+        - name: "{{ stack }}: stop units removed from the compose file"
+          ansible.builtin.systemd_service:
+            name: "{{ item | regex_replace('\\.network$', '-network') | regex_replace('\\.container$', '') }}.service"
+            state: stopped
+            scope: user
+          loop: "{{ removed }}"
+          failed_when: false
+
+        - name: "{{ stack }}: remove their unit files"
+          ansible.builtin.file:
+            path: "{{ quadlet_dir }}/{{ item }}"
+            state: absent
+          loop: "{{ removed }}"
+
+        - name: "{{ stack }}: socket for podman-exporter"
+          ansible.builtin.systemd_service:
+            name: podman.socket
+            scope: user
+            enabled: true
+            state: started
+
+        - name: "{{ stack }}: check restart marker"
+          ansible.builtin.stat:
+            path: "{{ app_dir }}/.restart-pending"
+          register: marker
+
+        - name: "{{ stack }}: restart services"
+          ansible.builtin.systemd_service:
+            name: "{{ item }}.service"
+            state: restarted
+            daemon_reload: true
+            scope: user
+          loop: "{{ all_services }}"
+          when: marker.stat.exists
+
+        - name: "{{ stack }}: clear restart marker"
+          ansible.builtin.file:
+            path: "{{ app_dir }}/.restart-pending"
+            state: absent
+
+        - name: "{{ stack }}: ensure services are running"
+          ansible.builtin.systemd_service:
+            name: "{{ item }}.service"
+            state: started
+            daemon_reload: true
+            scope: user
+          loop: "{{ all_services }}"

@@ -1,25 +1,21 @@
-# OS updates for all hosts in inventory.yml: full apt upgrade, reboot only if needed, wait until the
-# stack is healthy again, prune unused images.
+# OS updates for all hosts: full apt upgrade, reboot only if needed, wait until every stack is
+# healthy again, prune unused images.
 #
 #   cd ansible && ansible-playbook upgrade.yml            # all hosts, one at a time
 #   cd ansible && ansible-playbook upgrade.yml -l home
 #
 # One host at a time and stop on the first failure: the two ntfy servers back each other up, so they
-# must never be down together. Container versions are pinned in the compose files; to update ntfy etc.
+# must never be down together. Container versions are pinned in the compose files; to update one,
 # change the tag there and run deploy.yml. Security patches also install daily (unattended-upgrades).
-- name: Upgrade OS packages
+- name: Upgrade
   hosts: all
   become: true
   serial: 1
   max_fail_percentage: 0
 
-  vars:
-    stack: ntfy
-    app_user: "{{ stack }}"
-    services: "{{ (lookup('file', playbook_dir ~ '/../' ~ compose_dir ~ '/docker-compose.yml') | from_yaml).services.keys() | list }}"
-    stack_uid: "{{ ((ansible_facts.getent_passwd | default({}))[app_user] | default(['', ''], true))[1] }}"
-    user_env:
-      XDG_RUNTIME_DIR: "/run/user/{{ stack_uid }}"
+  pre_tasks:
+    - name: Load stacks
+      ansible.builtin.import_tasks: tasks/load_stacks.yml
 
   tasks:
     - name: Upgrade packages
@@ -39,27 +35,34 @@
         reboot_timeout: 900
       when: reboot_required.stat.exists
 
-    - name: Look up stack user
+    - name: Look up stack users
       ansible.builtin.getent:
         database: passwd
-        key: "{{ app_user }}"
-        fail_key: false
 
-    - name: Stack
-      when: stack_uid | length > 0   # not deployed yet -> nothing to check
-      become_user: "{{ app_user }}"
-      environment: "{{ user_env }}"
-      block:
-        # Units with a healthcheck use Notify=healthy, so "active" means healthy.
-        - name: Wait until all services are active
-          ansible.builtin.command: "systemctl --user is-active {{ services | map('regex_replace', '$', '.service') | join(' ') }}"
-          register: active
-          until: active.rc == 0
-          retries: 30
-          delay: 10
-          changed_when: false
+    # Units with a healthcheck use Notify=healthy, so "active" means healthy.
+    - name: Wait until all services are active
+      ansible.builtin.command: >-
+        systemctl --user is-active
+        {{ (item.compose.services.keys() | list + ['podman-exporter']) | map('regex_replace', '$', '.service') | join(' ') }}
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[item.user][1] }}"
+      loop: "{{ stack_defs.values() | list }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: item.user in ansible_facts.getent_passwd     # not deployed yet -> nothing to wait for
+      register: active
+      until: active.rc == 0
+      retries: 30
+      delay: 10
+      changed_when: false
 
-        - name: Remove unused container images
-          ansible.builtin.command: podman image prune --all --force
-          register: prune
-          changed_when: prune.stdout | length > 0
+    - name: Remove unused container images
+      ansible.builtin.command: podman image prune --all --force
+      become_user: "{{ item.user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.getent_passwd[item.user][1] }}"
+      loop: "{{ stack_defs.values() | list }}"
+      loop_control: { label: "{{ item.name }}" }
+      when: item.user in ansible_facts.getent_passwd
+      register: prune
+      changed_when: prune.stdout | length > 0

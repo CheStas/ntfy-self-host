@@ -21,92 +21,143 @@ it adds no new failure mode.
 | First seconds of an outage | The first request to the dead VPS fails to connect (≤3 s), HAProxy marks it down and retries that same request on the home server. Nothing lost. |
 | Router down, or both servers down | Messages are lost (senders get an error). The router being down means the link is down anyway; both servers down at once is rare enough to accept. |
 
-## Configuration layout
+## Repository layout
 
-Everything is set through env files; the compose files and `haproxy.cfg` contain no values.
+Hosts run **stacks**: one directory per stack under `stacks/`, deployed by Ansible as rootless Podman
+containers. Which host runs which stack is in `ansible/inventory/host_vars/`. Background, the trust model
+and the reasoning behind the choices: [docs/](docs/README.md).
 
 ```
-vps/     config.env  (commit)   secrets.env (generated, gitignored)   docker-compose.yml  Caddyfile
-home/    config.env  (commit)   secrets.env (generated, gitignored)   docker-compose.yml  backfill/
-router/  config.env  (commit)   haproxy.cfg                           docker-compose.yml (Linux alternative)
-clients/ ntfy-send   ntfy-send.conf.example   (optional curl wrapper)   monit-ntfy[-urgent] (OPNsense Monit hooks)
-init.sh  → writes vps/secrets.env, home/secrets.env, clients.env
+stacks/ntfy-vps/   ntfy (VPS)                 config.env (commit), secrets.env (generated)
+stacks/ntfy-home/  ntfy + backfill (home)     config.env (commit), secrets.env (generated), backfill/
+stacks/caddy/      TLS front on the VPS       Caddyfile.j2 (ntfy + metrics/log ingest)
+stacks/monitoring/ Prometheus, Alertmanager, Loki, Grafana, blackbox, domain expiry
+stacks/kuma/       Uptime Kuma
+router/            HAProxy for OPNsense       config.env, haproxy.cfg, docker-compose.yml (Linux alternative)
+clients/           ntfy-send, monit-ntfy[-urgent] (OPNsense Monit hooks)
+ansible/           deploy.yml, upgrade.yml, inventory/, roles/host, roles/stack
+tools/             make-dashboards.mjs (generates the Grafana dashboard JSON)
+init.sh            writes the secrets: stacks/ntfy-*/secrets.env, clients.env, ansible/inventory/group_vars/all/secrets.yml
 ```
 
-`config.env` = all ntfy/HAProxy/backfill settings and ACLs. `secrets.env` = password hashes and tokens only.
-`*.example` files show the shape of the secrets.
+`config.env` = all ntfy/HAProxy/backfill settings and ACLs. `secrets.env` / `secrets.yml` = password hashes and
+tokens only, gitignored. `*.example` files show the shape of the secrets.
 
 ## Setup
 
-1. Edit the three `config.env` files (domain, LAN IPs, router IP, topics, TZ). Commit.
-2. `./init.sh` — prompts for your password, generates secrets. Each sender gets one token that
+1. Edit `stacks/ntfy-vps/config.env`, `stacks/ntfy-home/config.env` and `router/config.env` (domain, LAN IPs,
+   router IP, topics, TZ). `NTFY_BASE_URL` in the VPS file is also the public name Caddy serves and the
+   monitoring probes check. Commit.
+2. `./init.sh`: prompts for your password, generates secrets. Each sender gets one token that
    works on **both** servers, so the router can send the same request to either.
-3. VPS + home: set both hosts in `ansible/inventory.yml`, then `cd ansible && ansible-playbook deploy.yml`
-   (see [Deploy with Ansible](#deploy-with-ansible)). Or by hand: copy `vps/` / `home/` incl. `secrets.env` to
-   each host → `docker compose up -d`. The VPS needs DNS + ports 80/443; Caddy does TLS.
+3. Set both hosts in `ansible/inventory/hosts.yml` and the router IP in `ansible/inventory/host_vars/home.yml`.
+   Then `cd ansible && ansible-playbook deploy.yml` ([Deploy with Ansible](#deploy-with-ansible)).
+   The VPS needs a DNS record for `NTFY_BASE_URL` and ports 80/443 reachable; Caddy gets the certificate.
 4. Router: configure HAProxy (below).
+5. Phone: subscribe to `alerts` on the VPS server (monitoring alerts).
 
 Adding a sender: append a `publisher:tk_…:name` entry (any `tk_` + 29 lowercase alphanumerics)
-to `NTFY_AUTH_TOKENS` in both `secrets.env` files, then re-run `deploy.yml` (or `docker compose up -d` on both).
+to `NTFY_AUTH_TOKENS` in both `secrets.env` files, then re-run `deploy.yml`.
 Adding a topic: just use it. Add it to `BACKFILL_TOPICS` if outage messages on it should reach the VPS later.
 
 ## Deploy with Ansible
 
-Needs `ansible-core` on your machine; the hosts need only SSH and Python (preinstalled on Debian).
-Targets: **Debian 13+** (VPS) and **Raspberry Pi OS 13 “trixie”, 64-bit** (home). Older releases ship
+Needs `ansible-core` on your machine (no collections); the hosts need only SSH and Python (preinstalled on Debian).
+Targets: **Debian 13+** (VPS) and **Raspberry Pi OS 13 "trixie", 64-bit** (home). Older releases ship
 Podman 4.3, which has no Quadlet, and the playbook stops with a message.
 
 ```sh
 cd ansible
-ansible-playbook deploy.yml            # both hosts; -l vps or -l home for one
+ansible-playbook deploy.yml            # all hosts; -l vps or -l home for one
 ansible-playbook upgrade.yml           # OS updates, one host at a time
 ```
 
-`inventory.yml` sets each host's `compose_dir` (`vps` or `home`). Re-run `deploy.yml` after any change in
-that directory. It only restarts services when something changed.
+Re-run `deploy.yml` after any change in a stack directory or the inventory. A stack only restarts when one of
+its files changed.
 
-What `deploy.yml` does:
+### What `deploy.yml` does
 
-- **Checks first.** The OS version, compose keys it can translate, and that the host ports from the compose file are
-  free. A port held by anything other than the stack user (an old `podman compose`/docker stack, nginx…) stops the
-  run and names the process.
-- **Rootless Podman.** The containers run as the unprivileged `ntfy` user (no login, files in `/srv/ntfy`).
-  If the compose file publishes ports below 1024 (VPS: 80/443), `net.ipv4.ip_unprivileged_port_start` is
-  lowered to the smallest one.
-- **Systemd via Quadlet.** The compose file is still the only place services are defined.
-  Each compose service becomes `~ntfy/.config/containers/systemd/<service>.container`, which runs as a user unit:
+**Checks first, before touching a host:**
+
+- the OS version
+- every stack's compose keys are ones the playbook can translate (anything else stops the run)
+- every mounted file exists
+- no two stacks on a host share a user or a host port
+- on the host: each stack's ports are free or already held by that stack's own user. An old `podman compose`
+  or docker stack, nginx, or another stack holding them stops the run and names the process.
+
+**Host role** (once per host):
+
+- Packages, unattended security upgrades.
+- Sysctl: unprivileged ports from the lowest port any stack needs (VPS: 80), and ping sockets for all users (ICMP probes).
+- **Firewall** (nftables): SSH plus every public port of the host's stacks. Ports bound to `127.0.0.1` are never
+  opened. `firewall_port_sources` limits a port to given sources (home: 8080 from the router only).
+- **SSH**: key-only, no agent forwarding. It refuses to apply if the user Ansible connects as has no
+  `authorized_keys`, so a run can't lock you out.
+- **fail2ban** (VPS): sshd, and repeated bad tokens on the ingest endpoint.
+- **Grafana Alloy** (agent): host metrics, container metrics, ntfy metrics and the whole journal. On the VPS it
+  sends to Prometheus/Loki directly; on other hosts it pushes over HTTPS to `NTFY_BASE_URL/_ingest`
+  with a token, buffering metrics up to 24 h during an outage. On home it also probes the VPS's public URL,
+  which tests the real external path.
+
+**Stack role** (once per stack):
+
+- **Its own unprivileged user** (default: the stack name; `stack.yml` can set it, e.g. both ntfy stacks
+  use `ntfy`). Files in `/srv/<user>`; no login.
+- **Files**: everything in the stack directory is copied, except `docker-compose.yml`, `stack.yml` and `*.example`.
+  - `*.j2` files are rendered with inventory data (targets, hosts, tokens).
+  - `*.env` files lose their outer quotes: `podman --env-file` keeps quotes as part of the value, compose strips them.
+  - `./data/...` mounts are runtime state, created empty and never overwritten.
+- **Quadlet units**: each compose service becomes a systemd user unit with:
   - `Restart=always`: a crash or `podman kill` brings the container back after 10 s.
-  - Health checks: `HealthOnFailure=kill` restarts ntfy when it's unhealthy. `Notify=healthy` makes dependents
-    (Caddy, backfill) wait until ntfy is healthy.
-  - Lingering plus `WantedBy=default.target` start everything at boot, without anyone logged in.
-  - A service you remove from the compose file is stopped, and its unit is deleted.
-  The playbook only translates the compose keys in use (image, command, restart, env_file, environment,
-  volumes, ports, healthcheck, depends_on). Any other key stops the run instead of being skipped.
-- **Files.** Bind mounts under `./data/` are runtime state: created empty on the host and never overwritten.
-  Every other mounted path (`Caddyfile`, `backfill/`) is copied from the repo.
-  `podman --env-file` keeps quotes as part of the value, but compose strips them. So the playbook
-  deploys `*.env` with the outer quotes removed. `secrets.env` gets mode 0600.
-- **Unattended security upgrades** are turned on.
+  - Health checks: an unhealthy container is killed and restarted. Dependents wait until it's healthy.
+  - Lingering: everything starts at boot, without anyone logged in.
+  - A service removed from the compose file is stopped, and its unit is deleted.
+  - Plus a **podman-exporter** per stack user (container metrics), added automatically.
+- **Restarts**: a change marks the stack for restart on the host, so a run that fails half-way still restarts it
+  on the next run.
 
-`upgrade.yml` runs a full `apt` upgrade and reboots only if Debian asks for it. It waits until all services are
-active again and removes unused images. Hosts go one at a time and it stops at the first failure, so both ntfy
-servers are never down together. To update ntfy, Caddy or Node, change the image tag in the compose file
-and run `deploy.yml`.
+`upgrade.yml` runs a full `apt` upgrade and reboots only if Debian asks for it. It waits until every stack is
+active again, then removes unused images. Hosts go one at a time and it stops at the first failure, so both
+ntfy servers are never down together. To update an image, change its tag in the compose file and run `deploy.yml`.
 
-Operating it on a host (as root):
+### Monitoring
+
+Alerts go to the ntfy topic `alerts` on the VPS. They include:
+
+- a host sending no data
+- disk, memory, load and temperature
+- failed systemd units, unhealthy or crash-looping containers
+- failed probes: ntfy health, DNS answers, ICMP
+- certificates expiring within 10 days, domain registration within 30
+
+`docs/monitoring.md` explains each check. Set `healthchecks_url` in `secrets.yml` for an external dead
+man's switch, which tells you when the whole VPS is down.
+
+Retention is sized for a 20 GB disk: Prometheus 15 days / 3 GB (`stacks/monitoring/docker-compose.yml`),
+Loki 14 days (`stacks/monitoring/loki/loki.yml`). Tune them once real usage is visible in Grafana.
+
+Admin UIs listen on the VPS's `127.0.0.1` only. Reach them with an SSH tunnel:
 
 ```sh
-alias nt='sudo -u ntfy XDG_RUNTIME_DIR=/run/user/$(id -u ntfy)'
-nt systemctl --user status ntfy caddy   # home: ntfy backfill
-nt journalctl --user -u ntfy -f
-nt systemctl --user restart caddy       # stop/start via systemctl; podman stop counts as a crash
-nt podman ps
-nt podman logs ntfy
+ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 -L 3001:127.0.0.1:3001 vps
+# Grafana http://localhost:3000 (admin / grafana_admin_password in secrets.yml)
+# Prometheus :9090, Alertmanager :9093, Uptime Kuma :3001 (first visit creates its admin account)
 ```
 
-Not handled by the playbook (do these yourself or ask your provider): a firewall (VPS: allow 22, 80, 443;
-home: 8080 from the router), SSH key-only login, and backups of `/srv/ntfy/data/lib` (user database).
-For HTTP/3, add `"443:443/udp"` to Caddy's ports.
+The Grafana dashboard ("Infra overview") is generated: edit `tools/make-dashboards.mjs`, run
+`node tools/make-dashboards.mjs`, deploy.
+
+### Operating a host (as root)
+
+```sh
+u() { sudo -u "$1" XDG_RUNTIME_DIR=/run/user/$(id -u "$1") "${@:2}"; }   # run as a stack user
+u ntfy systemctl --user status ntfy           # VPS stacks: ntfy, monitoring, kuma, caddy
+u monitoring journalctl --user -u prometheus -f
+u caddy systemctl --user restart caddy        # stop/start via systemctl; podman stop counts as a crash
+u monitoring podman ps
+u ntfy podman logs ntfy
+```
 
 ## Router: HAProxy on OPNsense
 
@@ -274,7 +325,7 @@ Things to know:
    shell `monit status ntfy_selftest`. Delete the service afterwards.
    (Alternative: temporarily set `ntfy_space` to `space usage is greater than 1%`.)
 
-4. **Failover path**: on the VPS `docker compose stop ntfy` (Ansible setup: `nt systemctl --user stop ntfy`) (or unplug the WAN), repeat step 1. The message
+4. **Failover path**: on the VPS `u ntfy systemctl --user stop ntfy` (or unplug the WAN), repeat step 1. The message
    arrives from the **home** server (**Services → HAProxy → Statistics** shows `vps` DOWN). Start the VPS
    again → within a minute a silent `[delayed HH:MM]` copy appears on the VPS plus a "reachable again" note on `relay`.
 
@@ -298,7 +349,7 @@ the later VPS copy is silent (`BACKFILL_PRIORITY=2`). Android: enable *instant d
 - **Attachments** uploaded during an outage stay on the home server; attachment URLs are backfilled.
 - **LAN leg is plain HTTP** (tokens in clear on your LAN). Add a TLS frontend on HAProxy if that matters.
 - **Versions**: image tags are pinned in the compose files; change them there.
-- **Backfill** is a single dependency-free Node file (`home/backfill/backfill.mjs`). `TZ` takes normal names (`Europe/Berlin`).
+- **Backfill** is a single dependency-free Node file (`stacks/ntfy-home/backfill/backfill.mjs`). `TZ` takes normal names (`Europe/Berlin`).
 
 Tested with ntfy v2.14.0 + HAProxy 2.8 + Node 24: normal path, VPS outage → immediate failover of the
 in-flight request → home → backfill (repeated outages).

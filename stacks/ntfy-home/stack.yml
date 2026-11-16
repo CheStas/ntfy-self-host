@@ -1,0 +1,3 @@
+user: ntfy
+scrape:
+  - {job: ntfy, port: 9091}

@@ -1,0 +1,11 @@
+# TLS front for every public service on this host. Sites: Caddyfile.j2 (rendered by Ansible).
+services:
+  caddy:
+    image: docker.io/caddy:2.10.2-alpine
+    restart: unless-stopped
+    # Host network: binds 80/443 itself, reaches every stack's 127.0.0.1 ports, sees real client IPs.
+    network_mode: host
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/data:/data          # certificates, ACME account
+      - ./data/config:/config

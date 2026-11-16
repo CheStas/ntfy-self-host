@@ -1,0 +1,4 @@
+# Stacks are deployed in this order. caddy last: it proxies the others and takes over 80/443.
+stacks: [ntfy-vps, monitoring, kuma, caddy]
+
+fail2ban_enabled: true

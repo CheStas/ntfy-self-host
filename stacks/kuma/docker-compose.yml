@@ -1,0 +1,17 @@
+# Uptime Kuma: uptime checks and status page, notifies ntfy directly (configured in its UI).
+# UI on 127.0.0.1 only. From your machine: ssh -N -L 3001:127.0.0.1:3001 vps -> http://localhost:3001
+# First visit creates the admin account; choose the embedded SQLite database.
+services:
+  kuma:
+    image: docker.io/louislam/uptime-kuma:2.5.9
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3001"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:3001/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 1m

@@ -1,0 +1,5 @@
+stacks: [ntfy-home]
+
+# Only the router (HAProxy) talks to home ntfy. Ports not listed here are open to everyone.
+firewall_port_sources:
+  8080: [192.168.1.1]     # change me: router LAN IP(s)
