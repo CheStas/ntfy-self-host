@@ -1,0 +1,29 @@
+# Inbound: SSH + firewall_open_ports; everything else dropped. (Step 5, as a role file.)
+- name: Find what listens on ssh_port
+  ansible.builtin.command: ss -Htln sport = :{{ ssh_port }}
+  register: ssh_listener
+  changed_when: false
+  check_mode: false        # run even under --check; it's read-only
+
+- name: Refuse to apply if sshd isn't on ssh_port
+  ansible.builtin.assert:
+    that: ssh_listener.stdout | length > 0
+    fail_msg: "Nothing listens on port {{ ssh_port }}. Set ssh_port in the inventory."
+
+- name: Install nftables
+  ansible.builtin.apt:
+    name: nftables
+
+- name: Write firewall rules
+  ansible.builtin.template:
+    src: nftables.conf.j2          # a role looks in its own templates/ folder
+    dest: /etc/nftables.conf
+    mode: "0644"
+    validate: nft -c -f %s
+  notify: reload firewall          # handlers come from the role's handlers/main.yml
+
+- name: Enable firewall
+  ansible.builtin.systemd_service:
+    name: nftables
+    enabled: true
+    state: started

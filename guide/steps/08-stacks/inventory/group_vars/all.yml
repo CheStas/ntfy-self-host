@@ -1,0 +1,3 @@
+# Where stack directories live (on your machine). Each stack = stacks/<name>/docker-compose.yml.
+stacks_root: "{{ playbook_dir }}/stacks"
+stacks: []            # which stacks a host runs: set per host in host_vars

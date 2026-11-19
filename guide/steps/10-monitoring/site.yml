@@ -1,0 +1,56 @@
+# Step 10 (optional): monitoring. The real stack role (now with podman-exporter), the agent
+# (Grafana Alloy) and the repo's real stacks/monitoring: Prometheus, Alertmanager, Loki, Grafana,
+# blackbox, domain expiry. Everything listens on 127.0.0.1 only.
+#
+#   ansible-playbook site.yml
+#   ssh -N -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 vps   # Grafana, Prometheus
+#   ansible-playbook cleanup.yml
+- name: Monitoring
+  hosts: vps
+  become: true
+
+  pre_tasks:
+    - name: Check secrets exist
+      ansible.builtin.assert:
+        that: grafana_admin_password is defined and grafana_admin_password != 'change-me'
+        fail_msg: "Create inventory/group_vars/all/secrets.yml from secrets.yml.example first."
+
+    - name: Load stacks
+      ansible.builtin.import_tasks: tasks/load_stacks.yml
+
+    - name: Check the OS is Debian 13+ (Podman 5, which has Quadlet)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution in ['Debian', 'Raspbian']
+          - ansible_facts.distribution_major_version | int >= 13
+        fail_msg: "Needs Debian 13 (trixie); Debian 12 ships Podman 4.3 without Quadlet."
+
+    - name: Install Podman (and the Grafana repo helper)
+      ansible.builtin.apt:
+        name: [podman, passt, netavark, aardvark-dns, uidmap, dbus-user-session, acl, iproute2,
+               python3-debian]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Ping sockets for all users (blackbox ICMP probes in rootless containers)
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/90-rootless.conf
+        content: |
+          net.ipv4.ping_group_range = {{ ping_group_range }}
+        mode: "0644"
+      register: sysctl_conf
+
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/90-rootless.conf
+      when: sysctl_conf.changed
+
+  roles:
+    - agent         # Alloy; its config lists every stack's exporter, so it needs stack_defs
+
+  tasks:
+    - name: Deploy stacks
+      ansible.builtin.include_role:
+        name: stack
+      loop: "{{ stacks }}"
+      loop_control:
+        loop_var: stack

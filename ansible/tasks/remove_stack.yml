@@ -1,0 +1,94 @@
+# Removes one stack (var `stack_name`) from this host. Used by remove.yml.
+# The user is, in this order: -e stack_user=..., `user:` in stacks/<name>/stack.yml if the folder still
+# exists, or the stack name itself (the same default as deploy.yml).
+- name: "{{ stack_name }}: remove"
+  vars:
+    _meta_file: "{{ stacks_root }}/{{ stack_name }}/stack.yml"
+    _meta: "{{ (lookup('file', _meta_file) | from_yaml) if _meta_file is file else {} }}"
+    app_user: "{{ stack_user | default(_meta.user | default(stack_name)) }}"
+    app_dir: "/srv/{{ app_user }}"
+    user_exists: "{{ (ansible_facts.getent_passwd | default({}))[app_user] | default(none, true) is not none }}"
+    # Stacks that stay on this host and run as the same user (e.g. two stacks sharing "ntfy").
+    sharing: "{{ kept_users | default({}) | dict2items | selectattr('value', 'equalto', app_user)
+                 | map(attribute='key') | list }}"
+  block:
+    - name: "{{ stack_name }}: refuse if another stack on this host uses user {{ app_user }}"
+      ansible.builtin.assert:
+        that: sharing | length == 0
+        fail_msg: >-
+          User {{ app_user }} also runs {{ sharing | join(', ') }} on {{ inventory_hostname }}.
+          Removing the user would remove those too. Remove them together, or stop this stack's
+          services by hand.
+
+    - name: "{{ stack_name }}: look up user {{ app_user }}"
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ app_user }}"
+        fail_key: false
+
+    - name: "{{ stack_name }}: not deployed here"
+      ansible.builtin.debug:
+        msg: "No user {{ app_user }} on {{ inventory_hostname }}; nothing to remove."
+      when: not user_exists
+
+    - name: "{{ stack_name }}: stop and delete"
+      when: user_exists
+      vars:
+        uid: "{{ ansible_facts.getent_passwd[app_user][1] }}"
+      block:
+        # Without lingering the user's systemd manager stops, and with it every container.
+        - name: "{{ stack_name }}: disable lingering"
+          ansible.builtin.command: loginctl disable-linger {{ app_user }}
+          changed_when: true
+
+        - name: "{{ stack_name }}: stop the user's systemd manager and containers"
+          ansible.builtin.command: loginctl terminate-user {{ app_user }}
+          changed_when: true
+          failed_when: false        # not running = already stopped
+
+        - name: "{{ stack_name }}: wait until everything has stopped"
+          ansible.builtin.wait_for:
+            path: /run/user/{{ uid }}
+            state: absent
+            timeout: 120
+
+        - name: "{{ stack_name }}: delete user {{ app_user }} (home: units, images, containers)"
+          ansible.builtin.user:
+            name: "{{ app_user }}"
+            state: absent
+            remove: true
+            force: true
+
+    - name: "{{ stack_name }}: look for {{ app_dir }}"
+      ansible.builtin.stat:
+        path: "{{ app_dir }}"
+      register: app_dir_stat
+
+    - name: "{{ stack_name }}: delete {{ app_dir }} (purge=true)"
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: absent
+      when: app_dir_stat.stat.exists and purge | bool
+
+    - name: "{{ stack_name }}: keep {{ app_dir }} under /srv/removed/"
+      when: app_dir_stat.stat.exists and not purge | bool
+      block:
+        - name: "{{ stack_name }}: pick a name under /srv/removed"
+          ansible.builtin.set_fact:      # set_fact fixes the time once (a var would re-evaluate now())
+            _dest: "/srv/removed/{{ app_user }}-{{ now(fmt='%Y%m%d-%H%M%S') }}"
+
+        - name: "{{ stack_name }}: create /srv/removed"
+          ansible.builtin.file:
+            path: /srv/removed
+            state: directory
+            mode: "0700"
+
+        - name: "{{ stack_name }}: move {{ app_dir }}"
+          ansible.builtin.command: mv {{ app_dir }} {{ _dest }}
+          changed_when: true
+
+        - name: "{{ stack_name }}: where the data went"
+          ansible.builtin.debug:
+            msg: >-
+              {{ app_dir }} is now {{ _dest }} (owned by the deleted user's old uid). Delete it when
+              you don't need it: rm -r {{ _dest }}

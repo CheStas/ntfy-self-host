@@ -1,0 +1,51 @@
+# Undo step 3: put back the files kept as <file>.before-guide. A file that has no saved original
+# and carries the "ansible-guide" marker didn't exist before, so it's removed.
+# Installed packages stay (harmless); remove them by hand if you want: apt remove htop
+- name: Clean up step 3
+  hosts: vps
+  become: true
+
+  vars:
+    managed_files:
+      - /etc/motd
+      - /etc/apt/apt.conf.d/20auto-upgrades
+
+  tasks:
+    - name: Look for saved originals
+      ansible.builtin.stat:
+        path: "{{ item }}.before-guide"
+      loop: "{{ managed_files }}"
+      register: saved
+
+    - name: Restore the originals
+      ansible.builtin.copy:
+        src: "{{ item.item }}.before-guide"
+        dest: "{{ item.item }}"
+        remote_src: true
+        mode: preserve
+      loop: "{{ saved.results }}"
+      loop_control: { label: "{{ item.item }}" }
+      when: item.stat.exists
+
+    - name: Delete the saved copies
+      ansible.builtin.file:
+        path: "{{ item }}.before-guide"
+        state: absent
+      loop: "{{ managed_files }}"
+
+    - name: Find files the guide created (no original, has the marker)
+      ansible.builtin.command: grep -l ansible-guide {{ item.item }}
+      loop: "{{ saved.results }}"
+      loop_control: { label: "{{ item.item }}" }
+      when: not item.stat.exists
+      register: ours
+      changed_when: false
+      failed_when: false
+
+    - name: Remove them
+      ansible.builtin.file:
+        path: "{{ item.item.item }}"
+        state: absent
+      loop: "{{ ours.results }}"
+      loop_control: { label: "{{ item.item.item }}" }
+      when: item.rc | default(1) == 0

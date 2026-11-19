@@ -1,0 +1,8 @@
+# Deliberately conflicting: wants public port 80. On a VPS where something else holds port 80,
+# adding this stack to host_vars/vps.yml makes the run stop at the port check.
+services:
+  port80:
+    image: docker.io/traefik/whoami:v1.11.0
+    restart: unless-stopped
+    ports:
+      - "88:88"

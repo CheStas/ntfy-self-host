@@ -1,0 +1,41 @@
+# Everything for the host itself. Each part is its own file; the switches in defaults/main.yml
+# (firewall_enabled, ssh_harden, fail2ban_enabled) turn parts on or off per host.
+- name: Keep originals (guide only)
+  ansible.builtin.import_tasks: originals.yml
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Message of the day
+  ansible.builtin.copy:
+    dest: /etc/motd
+    content: |
+      {{ motd_title }}
+      (managed by ansible-guide: edit the inventory, not this file)
+    mode: "0644"
+
+- name: Enable automatic security updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      // managed by ansible-guide
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+    mode: "0644"
+
+# import_tasks = paste that file's tasks here. "when" is added to every task in it, so with
+# firewall_enabled: false they all show as "skipping".
+- name: Firewall
+  ansible.builtin.import_tasks: firewall.yml
+  when: firewall_enabled
+
+- name: SSH
+  ansible.builtin.import_tasks: ssh.yml
+  when: ssh_harden
+
+- name: Fail2ban
+  ansible.builtin.import_tasks: fail2ban.yml
+  when: fail2ban_enabled

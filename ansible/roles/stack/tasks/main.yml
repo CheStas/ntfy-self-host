@@ -22,6 +22,7 @@
       loop_control: { label: "{{ item.proto }}/{{ item.port }}" }
       register: listeners
       changed_when: false
+      check_mode: false          # read-only, so it also runs under --check
 
     # Ports held by the stack's own user are its own containers (re-run), anything else is a conflict.
     - name: "{{ stack }}: ports must be free or held by {{ d.user }}"
@@ -45,6 +46,8 @@
     app_user: "{{ d.user }}"
     app_dir: "/srv/{{ d.user }}"
     network: "{{ d.user }}"
+    # From the lookup at the top (getent): the stack user didn't exist when this run started.
+    new_user: "{{ not ((ansible_facts.getent_passwd | default({}))[d.user] | default(none, true)) }}"
     quadlet_dir: "{{ user.home }}/.config/containers/systemd"
     user_env:
       XDG_RUNTIME_DIR: "/run/user/{{ user.uid }}"
@@ -70,9 +73,27 @@
       args:
         creates: "/var/lib/systemd/linger/{{ app_user }}"
 
+    # Under --check a new user isn't really created: no uid, home or systemd manager yet, so the
+    # rest can't be previewed. end_role stops this stack only; the next stack carries on.
+    # Once the user exists, --check previews everything.
+    - name: "New stack user under --check: the preview of this stack stops here"
+      ansible.builtin.meta: end_role
+      when: ansible_check_mode and new_user
+
     - name: "{{ stack }}: wait for the user's systemd manager"
       ansible.builtin.wait_for:
         path: "/run/user/{{ user.uid }}/bus"
+
+    # Tasks with become_user run as {{ app_user }}; Ansible needs a private temp dir in its home.
+    # Created here with the right owner, instead of Ansible warning about creating it itself.
+    - name: "{{ stack }}: Ansible's temp dir for {{ app_user }}"
+      ansible.builtin.file:
+        path: "{{ user.home }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0700"
+      loop: [.ansible, .ansible/tmp]
 
     # --- files --------------------------------------------------------------------------------
     - name: "{{ stack }}: list files in stacks/{{ stack }}"
@@ -172,7 +193,7 @@
       loop: "{{ services | dict2items }}"
       loop_control: { label: "{{ item.key }}" }
       vars:
-        name: "{{ item.key }}"
+        svc_name: "{{ item.key }}"     # not "name": reserved by Ansible
         svc: "{{ item.value }}"
       register: units
 
@@ -199,6 +220,10 @@
         all_services: "{{ services.keys() | list + ['podman-exporter'] }}"
         wanted: "{{ all_services | map('regex_replace', '$', '.container') | list + [network ~ '.network'] }}"
         removed: "{{ existing.files | map(attribute='path') | map('basename') | difference(wanted) }}"
+        # --check writes no unit files, so a service without one yet can't be (re)started there.
+        startable: "{{ all_services if not ansible_check_mode else
+                       all_services | select('in', existing.files | map(attribute='path') | map('basename')
+                                                    | map('regex_replace', '\\.container$', '') | list) | list }}"
         changed: "{{ [dirs, rendered, envs, files, units, net_unit, exporter_unit]
                      | map(attribute='changed', default=false) | select | list | length > 0
                      or removed | length > 0 }}"
@@ -242,7 +267,7 @@
             state: restarted
             daemon_reload: true
             scope: user
-          loop: "{{ all_services }}"
+          loop: "{{ startable }}"
           when: marker.stat.exists
 
         - name: "{{ stack }}: clear restart marker"
@@ -256,4 +281,4 @@
             state: started
             daemon_reload: true
             scope: user
-          loop: "{{ all_services }}"
+          loop: "{{ startable }}"

@@ -1,0 +1,2 @@
+# The stacks this host runs, deployed in this order. Add or remove a name, re-run.
+stacks: [whoami, hello]

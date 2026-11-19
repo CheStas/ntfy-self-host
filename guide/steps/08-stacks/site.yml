@@ -1,0 +1,33 @@
+# Step 8: stacks. Each host lists its stacks (host_vars); each stack is a folder with a
+# docker-compose.yml. One generic role deploys any of them.
+#
+#   ansible-playbook site.yml
+#   ssh vps curl -s 127.0.0.1:8082     # whoami
+#   ssh vps curl -s 127.0.0.1:8083     # hello
+#   ansible-playbook cleanup.yml
+- name: Stacks
+  hosts: vps
+  become: true
+
+  pre_tasks:
+    - name: Check the OS is Debian 13+ (Podman 5, which has Quadlet)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution in ['Debian', 'Raspbian']
+          - ansible_facts.distribution_major_version | int >= 13
+        fail_msg: "Needs Debian 13 (trixie); Debian 12 ships Podman 4.3 without Quadlet."
+
+    - name: Install Podman
+      ansible.builtin.apt:
+        name: [podman, passt, netavark, aardvark-dns, uidmap, dbus-user-session, acl]
+        update_cache: true
+        cache_valid_time: 3600
+
+  tasks:
+    # The same role, once per stack. Inside the role, the current name is in the variable "stack".
+    - name: Deploy stacks
+      ansible.builtin.include_role:
+        name: stack
+      loop: "{{ stacks }}"
+      loop_control:
+        loop_var: stack

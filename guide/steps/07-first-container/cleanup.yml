@@ -1,0 +1,34 @@
+# Undo step 7: stop the container, delete the user "demo" with its home (images, units).
+# Podman stays installed; the next steps need it.
+- name: Clean up step 7
+  hosts: vps
+  become: true
+
+  vars:
+    app_user: demo
+
+  tasks:
+    - name: Look up {{ app_user }}
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ app_user }}"
+        fail_key: false
+
+    - name: Stop and remove everything of {{ app_user }}
+      when: ansible_facts.getent_passwd[app_user] | default(none) is not none
+      block:
+        - name: Stop lingering (its systemd manager and containers stop)
+          ansible.builtin.command: loginctl disable-linger {{ app_user }}
+          changed_when: true
+
+        - name: End its session
+          ansible.builtin.command: loginctl terminate-user {{ app_user }}
+          changed_when: true
+          failed_when: false
+
+        - name: Delete the user and its home
+          ansible.builtin.user:
+            name: "{{ app_user }}"
+            state: absent
+            remove: true
+            force: true

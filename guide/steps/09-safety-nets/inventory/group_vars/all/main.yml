@@ -1,0 +1,3 @@
+# Settings for all hosts. Secrets: secrets.yml next to this file (gitignored; copy the .example).
+stacks_root: "{{ playbook_dir }}/stacks"
+stacks: []            # per host, in host_vars

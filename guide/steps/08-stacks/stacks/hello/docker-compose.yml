@@ -1,0 +1,10 @@
+# A stack with its own files: everything next to this file is copied to /srv/hello/ on the host,
+# and ./html below means /srv/hello/html.
+services:
+  web:
+    image: docker.io/library/nginx:1.29-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:80"
+    volumes:
+      - ./html:/usr/share/nginx/html:ro

@@ -1,0 +1,11 @@
+# The port sshd listens on. If ~/.ssh/config has "Port 2222" for vps, put 2222 here:
+# Ansible doesn't see ssh_config settings, and a wrong value locks you out.
+ssh_port: 22
+
+# Ports open to the internet besides SSH. Fill this from the "Check first" output (ss -tulpn):
+# every port something listens on publicly that must stay reachable. "443/udp" = HTTP/3.
+firewall_open_ports:
+  - 80
+  - 443
+  - 443/udp
+  - 55888/udp

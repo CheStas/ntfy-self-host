@@ -1,0 +1,26 @@
+#!/usr/sbin/nft -f
+# Managed by ansible-guide (Ansible template). Edit the inventory, not this file.
+# Replace only our own table; anything else (fail2ban, docker) stays untouched.
+table inet host_fw
+delete table inet host_fw
+
+table inet host_fw {
+  chain input {
+    type filter hook input priority filter; policy drop;
+
+    ct state established,related accept
+    ct state invalid drop
+    iif lo accept
+    meta l4proto icmp accept
+    meta l4proto ipv6-icmp accept     # neighbour discovery, router advertisements
+
+    tcp dport {{ ssh_port }} accept comment "ssh"
+{% for p in firewall_open_ports %}
+{#   80 -> "80/tcp" -> [80, tcp];  "443/udp" -> "443/udp/tcp" -> [443, udp] #}
+{%   set parts = (p ~ '/tcp').split('/') %}
+    {{ parts[1] }} dport {{ parts[0] }} accept
+{% endfor %}
+  }
+  # No forward chain on purpose: rootful Docker forwards published ports through it, and a
+  # "policy drop" there would cut off containers you started by hand.
+}

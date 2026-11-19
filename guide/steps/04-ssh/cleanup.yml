@@ -1,0 +1,18 @@
+# Undo step 4: remove the hardening file, sshd falls back to its previous settings.
+- name: Clean up step 4
+  hosts: vps
+  become: true
+
+  tasks:
+    - name: Remove the hardening file
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/10-hardening.conf
+        state: absent
+      notify: reload sshd
+
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      listen: reload sshd

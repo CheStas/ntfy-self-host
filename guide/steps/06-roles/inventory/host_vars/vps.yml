@@ -1,0 +1,7 @@
+# Only what differs from the role's defaults (roles/host/defaults/main.yml).
+motd_title: "vps: managed by Ansible"
+
+ssh_port: 22                # see step 5: must match the real sshd port
+firewall_open_ports: [80, 443, 443/udp, 55888/udp]
+
+fail2ban_enabled: true

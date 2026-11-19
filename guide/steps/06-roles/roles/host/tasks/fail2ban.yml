@@ -1,0 +1,40 @@
+# Bans IPs that keep failing SSH logins. Reads the systemd journal; bans go into fail2ban's own
+# nftables table, next to ours.
+- name: Install fail2ban
+  ansible.builtin.apt:
+    name: [fail2ban, python3-systemd]
+  register: fail2ban_pkg
+
+# Under --check, a fail2ban that isn't installed yet stays uninstalled, so configuring and
+# starting it can't be previewed: those tasks are skipped until it's really installed.
+- name: fail2ban not installed yet, --check skips its configuration
+  ansible.builtin.debug:
+    msg: Run without --check to install and configure fail2ban.
+  when: ansible_check_mode and fail2ban_pkg is changed
+
+- name: Jails
+  when: not (ansible_check_mode and fail2ban_pkg is changed)
+  ansible.builtin.copy:
+    dest: /etc/fail2ban/jail.d/90-ansible.local
+    content: |
+      # Managed by ansible-guide
+      [DEFAULT]
+      backend = systemd
+      banaction = nftables-multiport
+      banaction_allports = nftables-allports
+      bantime = 1h
+      bantime.increment = true
+      findtime = 10m
+      maxretry = 5
+
+      [sshd]
+      enabled = true
+    mode: "0644"
+  notify: restart fail2ban
+
+- name: Enable fail2ban
+  when: not (ansible_check_mode and fail2ban_pkg is changed)
+  ansible.builtin.systemd_service:
+    name: fail2ban
+    enabled: true
+    state: started

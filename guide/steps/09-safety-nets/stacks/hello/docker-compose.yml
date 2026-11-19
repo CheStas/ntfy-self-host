@@ -1,0 +1,16 @@
+# nginx answering only requests with the right token. The token is a secret: it's in
+# inventory/group_vars/all/secrets.yml, and conf/secret-default.conf.j2 renders it into the config.
+services:
+  web:
+    image: docker.io/library/nginx:1.29-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8083:80"
+    volumes:
+      - ./conf:/etc/nginx/conf.d:ro
+    # Unhealthy -> killed -> restarted by systemd. "active" = healthy (Notify=healthy).
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

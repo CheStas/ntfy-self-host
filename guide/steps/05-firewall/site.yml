@@ -1,0 +1,61 @@
+# Step 5: firewall. Inbound: SSH + firewall_open_ports (host_vars/vps.yml); everything else dropped.
+# New ideas: templates (a file with variables and loops), validate with nft -c.
+#
+#   ansible-playbook site.yml --check --diff     # read the diff of /etc/nftables.conf
+#   ansible-playbook site.yml
+#   ansible-playbook cleanup.yml
+- name: Firewall
+  hosts: vps
+  become: true
+
+  tasks:
+    # A wrong ssh_port would lock you out. Make sure something really listens there.
+    - name: Find what listens on ssh_port
+      ansible.builtin.command: ss -Htln sport = :{{ ssh_port }}
+      register: ssh_listener
+      changed_when: false          # only reads; never report "changed"
+      check_mode: false        # run even under --check; it's read-only
+
+    - name: Refuse to apply if sshd isn't on ssh_port
+      ansible.builtin.assert:
+        that: ssh_listener.stdout | length > 0
+        fail_msg: "Nothing listens on port {{ ssh_port }}. Set ssh_port in inventory/host_vars/vps.yml."
+
+    - name: Install nftables
+      ansible.builtin.apt:
+        name: nftables
+
+    - name: Look at the current /etc/nftables.conf
+      ansible.builtin.stat:
+        path: /etc/nftables.conf
+      register: original
+
+    - name: Keep the original once (cleanup.yml restores it)
+      ansible.builtin.copy:
+        src: /etc/nftables.conf
+        dest: /etc/nftables.conf.before-guide
+        remote_src: true
+        force: false
+        mode: preserve
+      when: original.stat.exists
+
+    - name: Write firewall rules
+      ansible.builtin.template:            # like copy, but renders Jinja ({{ }}, {% %}) first
+        src: nftables.conf.j2              # looked up in ./templates/
+        dest: /etc/nftables.conf
+        mode: "0644"
+        validate: nft -c -f %s             # syntax check; a broken ruleset is never written
+      notify: reload firewall
+
+    - name: Enable firewall (also loads the rules at boot)
+      ansible.builtin.systemd_service:
+        name: nftables
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Reload firewall
+      ansible.builtin.systemd_service:
+        name: nftables
+        state: reloaded
+      listen: reload firewall

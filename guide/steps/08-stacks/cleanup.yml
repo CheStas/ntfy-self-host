@@ -1,0 +1,39 @@
+# Undo step 8: stop and delete every demo stack user with its home and /srv/<user>.
+- name: Clean up step 8
+  hosts: vps
+  become: true
+
+  vars:
+    demo_stacks: [whoami, hello]
+
+  tasks:
+    - name: Look up users
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: Stop lingering (systemd manager and containers stop)
+      ansible.builtin.command: loginctl disable-linger {{ item }}
+      loop: "{{ demo_stacks }}"
+      when: item in ansible_facts.getent_passwd
+      changed_when: true
+
+    - name: End their sessions
+      ansible.builtin.command: loginctl terminate-user {{ item }}
+      loop: "{{ demo_stacks }}"
+      when: item in ansible_facts.getent_passwd
+      changed_when: true
+      failed_when: false
+
+    - name: Delete the users and their homes
+      ansible.builtin.user:
+        name: "{{ item }}"
+        state: absent
+        remove: true
+        force: true
+      loop: "{{ demo_stacks }}"
+
+    - name: Delete their files
+      ansible.builtin.file:
+        path: /srv/{{ item }}
+        state: absent
+      loop: "{{ demo_stacks }}"

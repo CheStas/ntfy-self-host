@@ -1,0 +1,18 @@
+# Guide only, not in the real config: keep each file this role replaces as <file>.before-guide,
+# once, so cleanup.yml can restore it. Same names as steps 3 and 5 use.
+- name: Look at the files this role replaces
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: [/etc/motd, /etc/apt/apt.conf.d/20auto-upgrades, /etc/nftables.conf]
+  register: originals
+
+- name: Keep the originals once
+  ansible.builtin.copy:
+    src: "{{ item.item }}"
+    dest: "{{ item.item }}.before-guide"
+    remote_src: true
+    force: false
+    mode: preserve
+  loop: "{{ originals.results }}"
+  loop_control: { label: "{{ item.item }}" }
+  when: item.stat.exists

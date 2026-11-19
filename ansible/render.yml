@@ -1,0 +1,96 @@
+# Renders everything deploy.yml would write to a host into ansible/rendered/<host>/ (gitignored),
+# WITHOUT connecting to the host. Read the files, diff them before/after a change, and let Quadlet
+# check the generated units. Runs the same checks as deploy.yml first (load_stacks.yml).
+#
+#   cd ansible
+#   ansible-playbook render.yml               # every host
+#   ansible-playbook render.yml -l vps        # one host
+#   diff -r rendered.before/vps rendered/vps  # what a change does (copy rendered/ to rendered.before/ first)
+#
+# Needs the secrets from ../init.sh, like deploy.yml (the rendered files contain them: rendered/ is
+# gitignored and *secret* files are written with mode 0600). Host facts aren't gathered, so values
+# taken from facts (public_ipv4/6 for the DNS probes) are empty.
+- name: Render
+  hosts: all
+  gather_facts: false
+  connection: local          # never touches the hosts: every task runs on your machine
+  become: false
+
+  vars:
+    out: "{{ playbook_dir }}/rendered/{{ inventory_hostname }}"
+    quadlet_bins: [/usr/libexec/podman/quadlet, /usr/lib/podman/quadlet]   # Fedora, Debian
+
+  pre_tasks:
+    - name: Check secrets were generated
+      ansible.builtin.assert:
+        that: ingest_token is defined
+        fail_msg: "ansible/inventory/group_vars/all/secrets.yml is missing; run ./init.sh first."
+
+    - name: Load stacks (the same checks as deploy.yml)
+      ansible.builtin.import_tasks: tasks/load_stacks.yml
+
+  tasks:
+    - name: Start from an empty rendered/{{ inventory_hostname }}
+      ansible.builtin.file:
+        path: "{{ out }}"
+        state: "{{ item }}"
+        mode: "0700"
+      loop: [absent, directory]
+
+    # --- host role --------------------------------------------------------------------------------
+    - name: Directories for host files
+      ansible.builtin.file:
+        path: "{{ out }}/{{ item }}"
+        state: directory
+        mode: "0700"
+      loop: [etc, etc/alloy]
+
+    - name: Host files (the templated ones; the rest of the host role is fixed text in its tasks)
+      ansible.builtin.template:
+        src: "roles/host/templates/{{ item.src }}"
+        dest: "{{ out }}/{{ item.dest }}"
+        mode: "0600"
+      loop:
+        - {src: nftables.conf.j2, dest: etc/nftables.conf}
+        - {src: config.alloy.j2, dest: etc/alloy/config.alloy}
+      loop_control: { label: "{{ item.dest }}" }
+      when: item.src != 'nftables.conf.j2' or firewall_enabled
+
+    # --- stacks -----------------------------------------------------------------------------------
+    - name: Stacks
+      ansible.builtin.include_tasks: tasks/render_stack.yml
+      loop: "{{ stacks }}"
+      loop_control:
+        loop_var: stack
+
+    # --- let Quadlet check the units --------------------------------------------------------------
+    - name: Find Quadlet (part of podman)
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ quadlet_bins }}"
+      register: quadlet
+
+    - name: Quadlet dry run per stack user (writes quadlet-dryrun.txt next to the units)
+      ansible.builtin.shell: >-
+        QUADLET_UNIT_DIRS={{ dir | quote }} {{ bin }} -dryrun -user > {{ (dir ~ '/quadlet-dryrun.txt') | quote }} 2>&1
+      loop: "{{ stack_defs.values() | map(attribute='user') | unique | list }}"
+      vars:
+        bin: "{{ quadlet.results | selectattr('stat.exists') | map(attribute='item') | first }}"
+        dir: "{{ out }}/home/{{ item }}/.config/containers/systemd"
+      when: quadlet.results | selectattr('stat.exists') | list | length > 0
+      register: dryrun
+      changed_when: false
+      failed_when: false
+
+    - name: Quadlet rejected a unit
+      ansible.builtin.fail:
+        msg: "{{ item.item }}: quadlet -dryrun failed, see {{ out }}/home/{{ item.item }}/.config/containers/systemd/quadlet-dryrun.txt"
+      loop: "{{ dryrun.results | default([]) | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list }}"
+      loop_control: { label: "{{ item.item }}" }
+
+    - name: Done
+      ansible.builtin.debug:
+        msg:
+          - "Rendered into {{ out }}"
+          - "{{ 'Units checked by quadlet -dryrun (see quadlet-dryrun.txt).' if dryrun.results is defined
+                else 'podman not installed here: units were not checked by quadlet.' }}"

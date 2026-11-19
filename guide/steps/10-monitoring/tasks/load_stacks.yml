@@ -1,0 +1,38 @@
+# Reads every stack this host runs into `stack_defs` and checks them. Shared by deploy and upgrade.
+# A stack = stacks/<name>/docker-compose.yml + optional stacks/<name>/stack.yml:
+#   user: ntfy                          # unprivileged user that owns it (default: the stack name)
+#   host_ports: [80, 443, 443/udp]      # ports bound by `network_mode: host` services
+#   scrape: [{job: ntfy, port: 9091}]   # local metrics endpoints the agent scrapes
+- name: Load stack definitions
+  ansible.builtin.set_fact:
+    stack_defs: "{{ stack_defs | default({}) | combine({item: _def}) }}"
+  loop: "{{ stacks }}"
+  loop_control: { index_var: idx }
+  vars:
+    _dir: "{{ stacks_root }}/{{ item }}"
+    _meta: "{{ (lookup('file', _dir ~ '/stack.yml') | from_yaml) if (_dir ~ '/stack.yml') is file else {} }}"
+    _compose: "{{ lookup('file', _dir ~ '/docker-compose.yml') | from_yaml }}"
+    _def:
+      name: "{{ item }}"
+      dir: "{{ _dir }}"
+      compose: "{{ _compose }}"
+      meta: "{{ _meta }}"
+      user: "{{ _meta.user | default(item) }}"
+      ports: "{{ _compose | stack_ports(_meta) }}"
+      exporter_port: "{{ podman_exporter_base_port + idx }}"
+
+- name: Check stacks (unique users and ports, supported compose keys, referenced files present)
+  ansible.builtin.assert:
+    that: _problems | length == 0
+    fail_msg: "{{ inventory_hostname }}: {{ _problems | join('; ') }}"
+    quiet: true
+  vars:
+    _problems: "{{ (stack_defs | default({})).values() | stack_problems }}"
+
+- name: Host-wide port facts
+  ansible.builtin.set_fact:
+    host_ports: "{{ _all }}"
+    # Ports reachable from outside -> firewall. Loopback-bound ports are never opened.
+    public_ports: "{{ _all | selectattr('public') | list }}"
+  vars:
+    _all: "{{ (stack_defs | default({})).values() | map(attribute='ports') | flatten | list }}"

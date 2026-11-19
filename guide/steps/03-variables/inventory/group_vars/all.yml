@@ -1,0 +1,7 @@
+# Variables for every host (group "all"). A host_vars/<host>.yml value with the same name wins.
+base_packages:
+  - curl
+  - htop
+  - unattended-upgrades
+
+motd_title: "A server managed by Ansible"

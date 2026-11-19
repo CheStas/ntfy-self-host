@@ -1,0 +1,12 @@
+# Step 6: roles. Steps 3-5 reorganised into one reusable role, plus fail2ban.
+# If you applied steps 3-5, the first run reports changed only for fail2ban: same result, new layout.
+#
+#   ansible-playbook site.yml --check --diff
+#   ansible-playbook site.yml
+#   ansible-playbook cleanup.yml
+- name: Host
+  hosts: vps
+  become: true
+
+  roles:
+    - host          # runs roles/host/tasks/main.yml, with roles/host/handlers, templates, defaults

@@ -1,0 +1,58 @@
+# Step 3: variables and idempotency. Installs a package list, writes /etc/motd from a variable,
+# turns on automatic security updates.
+#
+#   ansible-playbook site.yml --check --diff   # preview: what would change, as a diff
+#   ansible-playbook site.yml                  # apply
+#   ansible-playbook site.yml                  # again: everything "ok", changed=0
+#   ansible-playbook cleanup.yml               # put the files back as they were
+- name: Variables
+  hosts: vps
+  become: true
+
+  vars:
+    # Files this step manages. The first run keeps a copy of each one as <file>.before-guide
+    # so cleanup.yml can put it back. (Guide only; the real config doesn't do this.)
+    managed_files:
+      - /etc/motd
+      - /etc/apt/apt.conf.d/20auto-upgrades
+
+  tasks:
+    - name: Look at the managed files
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ managed_files }}"
+      register: originals
+
+    - name: Keep the originals once (cleanup.yml restores them)
+      ansible.builtin.copy:
+        src: "{{ item.item }}"
+        dest: "{{ item.item }}.before-guide"
+        remote_src: true      # copy on the host itself, not from your machine
+        force: false          # never overwrite: the first copy is the real original
+        mode: preserve
+      loop: "{{ originals.results }}"
+      loop_control: { label: "{{ item.item }}" }
+      when: item.stat.exists
+
+    - name: Install base packages
+      ansible.builtin.apt:
+        name: "{{ base_packages }}"     # a list variable from group_vars/all.yml
+        update_cache: true
+        cache_valid_time: 3600          # skip "apt update" if it ran in the last hour
+
+    - name: Message of the day
+      ansible.builtin.copy:
+        dest: /etc/motd
+        content: |
+          {{ motd_title }}
+          (managed by ansible-guide: edit the inventory, not this file)
+        mode: "0644"
+
+    - name: Enable automatic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          // managed by ansible-guide
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        mode: "0644"

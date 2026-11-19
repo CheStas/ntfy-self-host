@@ -1,0 +1,32 @@
+# Key-only SSH. Refuses to apply if the user Ansible connects as has no authorized key. (Step 4.)
+- name: Look up the connecting user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ _ssh_user }}"
+
+- name: Check the connecting user has an authorized key
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd[_ssh_user][4] }}/.ssh/authorized_keys"
+  register: authorized_keys
+
+- name: Refuse to disable password login without a key
+  ansible.builtin.assert:
+    that: authorized_keys.stat.exists and authorized_keys.stat.size > 0
+    fail_msg: >-
+      {{ _ssh_user }} has no ~/.ssh/authorized_keys; disabling password login would lock you out.
+      Run ssh-copy-id first, or set ssh_harden: false.
+
+- name: Key-only login, no agent forwarding
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-hardening.conf
+    content: |
+      # Managed by ansible-guide. Files in sshd_config.d come first, so these win.
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin prohibit-password
+      # A compromised server must not be able to use your SSH agent.
+      AllowAgentForwarding no
+      X11Forwarding no
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: reload sshd

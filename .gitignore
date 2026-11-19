@@ -2,3 +2,9 @@ secrets.env
 clients.env
 secrets.yml
 data/
+guide/node_modules/
+guide/docs/.vitepress/dist/
+guide/docs/.vitepress/cache/
+state-*.txt
+__pycache__/
+ansible/rendered*/

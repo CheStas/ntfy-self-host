@@ -1,0 +1,55 @@
+# Removes stacks from a host: stops their containers, deletes the stack user with its units and
+# images. The stack's files and data (/srv/<user>) are moved to /srv/removed/<user>-<time>, or
+# deleted with purge=true.
+#
+#   ansible-playbook remove.yml -l vps -e stack=kuma
+#   ansible-playbook remove.yml -l vps -e stack=kuma -e purge=true       # also delete its data
+#   ansible-playbook remove.yml -l vps -e '{"stack": [kuma, monitoring]}'
+#   ansible-playbook remove.yml -l vps -e stack=old -e stack_user=olduser      # user differs from the name
+#
+# Take the stack out of `stacks:` in host_vars/<host>.yml first. Otherwise the next deploy.yml
+# would bring it straight back, so the playbook refuses. Afterwards run deploy.yml: it closes the
+# stack's firewall ports and drops it from the agent's scrape targets.
+- name: Remove stacks
+  hosts: all
+  become: true
+
+  vars:
+    to_remove: "{{ [stack | default([])] | flatten }}"
+    purge: false
+
+  pre_tasks:
+    - name: Check what to remove was given
+      ansible.builtin.assert:
+        that: to_remove | length > 0
+        fail_msg: "Name the stack: ansible-playbook remove.yml -l <host> -e stack=<name>"
+      run_once: true
+
+    # Only the users of the stacks that stay (from their stack.yml, default: the stack name).
+    # No full load_stacks.yml: removing must work even if another stack's files are incomplete.
+    - name: Users of the stacks this host still runs
+      ansible.builtin.set_fact:
+        kept_users: "{{ kept_users | default({}) | combine({item: _meta.user | default(item)}) }}"
+      loop: "{{ stacks }}"
+      vars:
+        _file: "{{ stacks_root }}/{{ item }}/stack.yml"
+        _meta: "{{ (lookup('file', _file) | from_yaml) if _file is file else {} }}"
+
+    - name: Refuse to remove a stack that is still listed (deploy.yml would bring it back)
+      ansible.builtin.assert:
+        that: to_remove | intersect(stacks) | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }} still lists {{ to_remove | intersect(stacks) | join(', ') }} in
+          host_vars/{{ inventory_hostname }}.yml. Take it out of `stacks:` first, then run this again.
+
+  tasks:
+    - name: Remove stacks
+      ansible.builtin.include_tasks: tasks/remove_stack.yml
+      loop: "{{ to_remove }}"
+      loop_control:
+        loop_var: stack_name
+
+  post_tasks:
+    - name: Next step
+      ansible.builtin.debug:
+        msg: "Run deploy.yml -l {{ inventory_hostname }}: it closes the removed stacks' ports and updates the agent."

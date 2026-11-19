@@ -1,0 +1,22 @@
+# Undo step 5: drop our table, put the original /etc/nftables.conf back.
+# Debian's original file starts with "flush ruleset", so it is NOT reloaded here: that would also
+# flush docker's and fail2ban's rules. It's only used again at the next boot.
+- name: Clean up step 5
+  hosts: vps
+  become: true
+
+  tasks:
+    - name: Delete our table (traffic is allowed again immediately)
+      ansible.builtin.command: nft delete table inet host_fw
+      register: deleted
+      changed_when: deleted.rc == 0
+      failed_when: false
+
+    - name: Look for the saved original
+      ansible.builtin.stat:
+        path: /etc/nftables.conf.before-guide
+      register: saved
+
+    - name: Restore it
+      ansible.builtin.command: mv /etc/nftables.conf.before-guide /etc/nftables.conf
+      when: saved.stat.exists

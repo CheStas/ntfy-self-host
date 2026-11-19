@@ -1,0 +1,44 @@
+# Step 9: safety nets. The real config's stack role and checks, on two demo stacks:
+#   - checks before touching a host: supported compose keys, referenced files exist, unique
+#     users and ports (filter_plugins/stacks.py, tasks/load_stacks.yml)
+#   - per stack: its ports must be free on the host, or held by the stack's own user
+#   - secrets from a gitignored file, rendered into *.j2 files, hidden from the output
+#   - a restart marker: a run that fails half-way still restarts the stack on the next run
+#
+#   ansible-playbook site.yml
+#   ssh vps curl -s 127.0.0.1:8083                                         # 401 token needed
+#   ssh vps curl -s -H "Authorization: Bearer <hello_token>" 127.0.0.1:8083
+#   ansible-playbook cleanup.yml
+- name: Safety nets
+  hosts: vps
+  become: true
+
+  pre_tasks:
+    - name: Check secrets exist
+      ansible.builtin.assert:
+        that: hello_token is defined and hello_token != 'change-me'
+        fail_msg: "Create inventory/group_vars/all/secrets.yml from secrets.yml.example first."
+
+    - name: Load stacks (and check them, before touching the host)
+      ansible.builtin.import_tasks: tasks/load_stacks.yml
+
+    - name: Check the OS is Debian 13+ (Podman 5, which has Quadlet)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution in ['Debian', 'Raspbian']
+          - ansible_facts.distribution_major_version | int >= 13
+        fail_msg: "Needs Debian 13 (trixie); Debian 12 ships Podman 4.3 without Quadlet."
+
+    - name: Install Podman
+      ansible.builtin.apt:
+        name: [podman, passt, netavark, aardvark-dns, uidmap, dbus-user-session, acl, iproute2]
+        update_cache: true
+        cache_valid_time: 3600
+
+  tasks:
+    - name: Deploy stacks
+      ansible.builtin.include_role:
+        name: stack
+      loop: "{{ stacks }}"
+      loop_control:
+        loop_var: stack

@@ -1,0 +1,9 @@
+# Plain docker compose syntax. Ansible reads it and writes one Quadlet unit per service.
+services:
+  whoami:
+    image: docker.io/traefik/whoami:v1.11.0
+    restart: unless-stopped
+    environment:
+      WHOAMI_NAME: step-8          # change me, re-run: only this stack restarts
+    ports:
+      - "127.0.0.1:8082:80"

@@ -35,8 +35,9 @@ stacks/monitoring/ Prometheus, Alertmanager, Loki, Grafana, blackbox, domain exp
 stacks/kuma/       Uptime Kuma
 router/            HAProxy for OPNsense       config.env, haproxy.cfg, docker-compose.yml (Linux alternative)
 clients/           ntfy-send, monit-ntfy[-urgent] (OPNsense Monit hooks)
-ansible/           deploy.yml, upgrade.yml, inventory/, roles/host, roles/stack
+ansible/           deploy.yml, upgrade.yml, remove.yml, inventory/, roles/host, roles/stack
 tools/             make-dashboards.mjs (generates the Grafana dashboard JSON)
+guide/             step-by-step Ansible guide: one runnable folder per step (cd guide && npm i && npm run dev)
 init.sh            writes the secrets: stacks/ntfy-*/secrets.env, clients.env, ansible/inventory/group_vars/all/secrets.yml
 ```
 
@@ -62,7 +63,10 @@ Adding a topic: just use it. Add it to `BACKFILL_TOPICS` if outage messages on i
 
 ## Deploy with Ansible
 
-Needs `ansible-core` on your machine (no collections); the hosts need only SSH and Python (preinstalled on Debian).
+New to Ansible? [`guide/`](guide/docs/index.md) builds this config up in small steps, each one
+runnable on its own against a real host and undone with its own `cleanup.yml`.
+
+Needs `ansible-core` 2.18+ on your machine (no collections); the hosts need only SSH and Python (preinstalled on Debian).
 Targets: **Debian 13+** (VPS) and **Raspberry Pi OS 13 "trixie", 64-bit** (home). Older releases ship
 Podman 4.3, which has no Quadlet, and the playbook stops with a message.
 
@@ -70,10 +74,23 @@ Podman 4.3, which has no Quadlet, and the playbook stops with a message.
 cd ansible
 ansible-playbook deploy.yml            # all hosts; -l vps or -l home for one
 ansible-playbook upgrade.yml           # OS updates, one host at a time
+ansible-playbook remove.yml -l vps -e stack=kuma   # remove a stack (take it out of host_vars first); data kept in /srv/removed/
 ```
 
 Re-run `deploy.yml` after any change in a stack directory or the inventory. A stack only restarts when one of
 its files changed.
+
+### Test before deploying
+
+```sh
+cd ansible
+ansible-playbook render.yml -l vps        # everything deploy.yml would write, into rendered/vps/; no connection
+ansible-playbook deploy.yml -l vps --check --diff
+```
+
+`render.yml` also runs `quadlet -dryrun` on the generated units if Podman is installed locally.
+More levels (running a container locally, `--check` against your own machine, a throwaway VM):
+[guide/docs/testing.md](guide/docs/testing.md).
 
 ### What `deploy.yml` does
 

@@ -1,0 +1,44 @@
+# Step 2: update the VPS. Refresh the package lists, install every upgrade, then say whether
+# a reboot is needed. It reboots only if you ask for that.
+#
+#   ansible-playbook site.yml --check          # what would be upgraded; changes nothing
+#   ansible-playbook site.yml                  # upgrade
+#   ansible-playbook site.yml -e reboot=true   # upgrade, and reboot if the system asks for it
+#
+# A playbook is a list of plays. A play = which hosts + a list of tasks run in order.
+- name: Update the VPS
+  hosts: vps
+  become: true            # run tasks as root (sudo) on the host; you still log in as your SSH user
+
+  vars:
+    reboot: false         # default; -e reboot=true on the command line wins
+
+  tasks:
+    # Every task calls one module (here: ansible.builtin.apt) with arguments.
+    # The module checks the current state first and only acts if needed -> "ok" or "changed".
+    - name: Upgrade all packages
+      ansible.builtin.apt:
+        update_cache: true      # apt update
+        upgrade: dist           # apt full-upgrade
+        autoremove: true        # apt autoremove
+      register: upgrade         # keep the module's result in a variable named "upgrade"
+
+    - name: Show the apt output
+      ansible.builtin.debug:
+        var: upgrade.stdout_lines
+      when: upgrade.changed and not ansible_check_mode
+
+    - name: Check whether a reboot is needed
+      ansible.builtin.stat:
+        path: /var/run/reboot-required    # Debian creates this file after e.g. a kernel update
+      register: reboot_required
+
+    - name: Say so
+      ansible.builtin.debug:
+        msg: "A reboot is needed. Re-run with -e reboot=true, or reboot yourself."
+      when: reboot_required.stat.exists and not reboot | bool
+
+    - name: Reboot
+      ansible.builtin.reboot:          # reboots, waits until SSH works again, then continues
+        reboot_timeout: 900
+      when: reboot_required.stat.exists and reboot | bool

@@ -1,0 +1,22 @@
+# A Quadlet file: systemd turns it into whoami.service, which runs one Podman container.
+# Written by hand here; from step 8 on, Ansible generates these from docker-compose.yml.
+[Unit]
+Description=demo: whoami
+
+[Container]
+ContainerName=whoami
+Image=docker.io/traefik/whoami:v1.11.0
+# Loopback only: reachable from the VPS itself, not from the internet.
+PublishPort=127.0.0.1:8081:80
+Environment=WHOAMI_NAME=step-7
+
+[Service]
+# Crashed or killed -> started again after 10 s.
+Restart=always
+RestartSec=10
+# The first start pulls the image, which can take a while.
+TimeoutStartSec=900
+
+[Install]
+# Start at boot (with lingering, without anyone logged in).
+WantedBy=default.target

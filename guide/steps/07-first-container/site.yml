@@ -1,0 +1,132 @@
+# Step 7: one rootless container, the long way. A user "demo" runs traefik/whoami through
+# Podman + Quadlet (systemd), on 127.0.0.1:8081.
+#
+#   ansible-playbook site.yml
+#   ssh vps curl -s 127.0.0.1:8081          # or look at the last task's output
+#   ansible-playbook cleanup.yml
+- name: First container
+  hosts: vps
+  become: true
+
+  vars:
+    app_user: demo
+
+  tasks:
+    - name: Check the OS is Debian 13+ (Podman 5, which has Quadlet)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution in ['Debian', 'Raspbian']
+          - ansible_facts.distribution_major_version | int >= 13
+        fail_msg: "Needs Debian 13 (trixie); Debian 12 ships Podman 4.3 without Quadlet."
+
+    - name: Install Podman
+      ansible.builtin.apt:
+        name:
+          - podman
+          - passt              # rootless networking (keeps real client IPs)
+          - uidmap
+          - dbus-user-session  # a systemd manager per user, for user services
+          - acl                # lets Ansible "become" an unprivileged user
+        update_cache: true
+        cache_valid_time: 3600
+
+    # --- the user that owns the container ----------------------------------------------------
+    - name: Look up {{ app_user }} (does it exist yet?)
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ app_user }}"
+        fail_key: false        # a missing user is an answer, not an error
+
+    - name: Create user {{ app_user }}
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        shell: /usr/sbin/nologin     # nobody logs in as this user
+        password: "!"                # locked
+        create_home: true
+      register: user                 # user.uid, user.home are used below
+
+    - name: Enable lingering (its services run without a login, and start at boot)
+      ansible.builtin.command: loginctl enable-linger {{ app_user }}
+      args:
+        creates: /var/lib/systemd/linger/{{ app_user }}   # skip if this file exists -> idempotent
+
+    # Under --check the user isn't really created: no uid, home or systemd manager yet, so
+    # nothing after this point can be previewed. Stop here (only under --check, only the first time).
+    - name: New user under --check, stop the preview here
+      ansible.builtin.meta: end_host
+      when: ansible_check_mode and not ansible_facts.getent_passwd[app_user] | default(none, true)
+
+    - name: Wait for the user's systemd manager
+      ansible.builtin.wait_for:
+        path: /run/user/{{ user.uid }}/bus
+
+    # Tasks with become_user run as demo; Ansible needs a private temp dir in demo's home.
+    # Created here with the right owner, instead of Ansible warning about creating it itself.
+    - name: Ansible's temp dir for {{ app_user }}
+      ansible.builtin.file:
+        path: "{{ user.home }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0700"
+      loop: [.ansible, .ansible/tmp]
+
+    # --- the unit -----------------------------------------------------------------------------
+    - name: Create the Quadlet directory
+      ansible.builtin.file:
+        path: "{{ user.home }}/{{ item }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0755"
+      loop: [.config, .config/containers, .config/containers/systemd]
+
+    - name: Quadlet unit
+      ansible.builtin.copy:
+        src: whoami.container          # looked up in ./files/
+        dest: "{{ user.home }}/.config/containers/systemd/whoami.container"
+        owner: "{{ app_user }}"
+        group: "{{ app_user }}"
+        mode: "0644"
+      notify: restart whoami
+
+    # Everything below runs AS the user demo, talking to demo's own systemd ("systemctl --user").
+    # XDG_RUNTIME_DIR tells systemctl/podman where that user's manager lives.
+    - name: Start whoami
+      ansible.builtin.systemd_service:
+        name: whoami.service
+        state: started
+        daemon_reload: true            # Quadlet generates whoami.service on daemon-reload
+        scope: user
+      become_user: "{{ app_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ user.uid }}
+
+    # Handlers queued so far run now (not at the very end), so the check below sees the new config.
+    - name: Apply pending restarts
+      ansible.builtin.meta: flush_handlers
+
+    - name: Ask it something
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8081
+        return_content: true
+      register: answer
+      retries: 10                      # the first start pulls the image
+      delay: 3
+      until: answer.status == 200
+
+    - name: Its answer
+      ansible.builtin.debug:
+        msg: "{{ answer.content.splitlines() }}"
+
+  handlers:
+    - name: Restart whoami
+      ansible.builtin.systemd_service:
+        name: whoami.service
+        state: restarted
+        daemon_reload: true
+        scope: user
+      become_user: "{{ app_user }}"
+      environment:
+        XDG_RUNTIME_DIR: /run/user/{{ user.uid }}
+      listen: restart whoami

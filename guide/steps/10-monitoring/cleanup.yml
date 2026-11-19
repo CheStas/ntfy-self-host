@@ -1,0 +1,56 @@
+# Undo step 10: remove the monitoring stack (user, containers, all its data) and the agent.
+- name: Clean up step 10
+  hosts: vps
+  become: true
+
+  vars:
+    stack_users: [monitoring]
+
+  tasks:
+    - name: Look up users
+      ansible.builtin.getent:
+        database: passwd
+
+    - name: Stop lingering (systemd manager and containers stop)
+      ansible.builtin.command: loginctl disable-linger {{ item }}
+      loop: "{{ stack_users }}"
+      when: item in ansible_facts.getent_passwd
+      changed_when: true
+
+    - name: End their sessions
+      ansible.builtin.command: loginctl terminate-user {{ item }}
+      loop: "{{ stack_users }}"
+      when: item in ansible_facts.getent_passwd
+      changed_when: true
+      failed_when: false
+
+    - name: Delete the users and their homes
+      ansible.builtin.user:
+        name: "{{ item }}"
+        state: absent
+        remove: true
+        force: true
+      loop: "{{ stack_users }}"
+
+    - name: Delete their files (Prometheus, Loki, Grafana data)
+      ansible.builtin.file:
+        path: /srv/{{ item }}
+        state: absent
+      loop: "{{ stack_users }}"
+
+    - name: Remove Alloy
+      ansible.builtin.apt:
+        name: alloy
+        state: absent
+        purge: true
+
+    - name: Remove Alloy's config and the Grafana apt repository
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/alloy
+        - /etc/apt/sources.list.d/grafana.sources
+        - /etc/apt/keyrings/grafana.asc
+        - /etc/apt/keyrings/grafana.gpg
+        - /etc/sysctl.d/90-rootless.conf

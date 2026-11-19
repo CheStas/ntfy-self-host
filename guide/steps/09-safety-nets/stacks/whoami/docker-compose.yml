@@ -1,0 +1,10 @@
+services:
+  whoami:
+    image: docker.io/traefik/whoami:v1.11.0
+    restart: unless-stopped
+    environment:
+      WHOAMI_NAME: step-9
+    ports:
+      - "127.0.0.1:8082:80"
+    # Try: uncomment and run. The preflight check stops before touching the host:
+    # container_name: whoami     # -> unsupported compose key 'container_name'

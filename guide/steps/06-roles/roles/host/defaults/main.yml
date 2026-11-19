@@ -1,0 +1,13 @@
+# Defaults: the lowest-priority variables. The inventory (group_vars, host_vars) overrides them.
+base_packages: [curl, htop, unattended-upgrades]
+motd_title: "A server managed by Ansible"
+
+firewall_enabled: true
+ssh_port: 22
+firewall_open_ports: []      # besides SSH
+
+ssh_harden: true             # key-only SSH; refuses to run if the connecting user has no key
+fail2ban_enabled: false
+
+# The user Ansible logs in as (from the inventory, or the user that ran sudo). Internal.
+_ssh_user: "{{ ansible_user | default(ansible_facts.env.SUDO_USER | default('root')) }}"

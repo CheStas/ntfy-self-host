@@ -1,6 +1,20 @@
 # Grafana Alloy: host metrics, local exporters and the whole journal (system + every container),
 # pushed to Prometheus/Loki. On the monitoring host straight to 127.0.0.1, elsewhere via ingest_url.
+
+# Under --check nothing gets installed, so the repository, the package and everything that
+# configures Alloy can't be previewed on a host without it: skipped until it's really installed.
+- name: Is Alloy installed?
+  ansible.builtin.stat:
+    path: /usr/bin/alloy
+  register: alloy_bin
+
+- name: Alloy not installed yet, --check skips it
+  ansible.builtin.debug:
+    msg: Run without --check to install and configure Alloy.
+  when: ansible_check_mode and not alloy_bin.stat.exists
+
 - name: Grafana apt repository
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.deb822_repository:
     name: grafana
     uris: https://apt.grafana.com
@@ -10,11 +24,13 @@
   register: grafana_repo
 
 - name: Install Alloy
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.apt:
     name: alloy
     update_cache: "{{ grafana_repo.changed }}"
 
 - name: Let Alloy read the journal
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.user:
     name: alloy
     groups: [systemd-journal]
@@ -22,6 +38,7 @@
   notify: restart alloy
 
 - name: Alloy flags (local UI only, no usage reporting)
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.lineinfile:
     path: /etc/default/alloy
     regexp: '^CUSTOM_ARGS='
@@ -36,10 +53,13 @@
     group: alloy
     mode: "0640"
   no_log: true
-  when: inventory_hostname != monitoring_host
+  when:
+    - not ansible_check_mode or alloy_bin.stat.exists
+    - inventory_hostname != monitoring_host
   notify: restart alloy
 
 - name: Alloy config
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.template:
     src: config.alloy.j2
     dest: /etc/alloy/config.alloy
@@ -50,6 +70,7 @@
   notify: restart alloy
 
 - name: Enable Alloy
+  when: not ansible_check_mode or alloy_bin.stat.exists
   ansible.builtin.systemd_service:
     name: alloy
     enabled: true

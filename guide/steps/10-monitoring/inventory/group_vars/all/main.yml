@@ -1,0 +1,34 @@
+# The monitoring part of the real ansible/inventory/group_vars/all/main.yml.
+# The stack itself is NOT copied: stacks_root points at the repo's real stacks/ folder.
+stacks_root: "{{ playbook_dir }}/../../../stacks"
+stacks: []                         # per host, in host_vars
+
+# --- public names -------------------------------------------------------------------------------
+# Single source: NTFY_BASE_URL in stacks/ntfy-vps/config.env (set your domain there).
+ntfy_base_url: "{{ lookup('file', stacks_root ~ '/ntfy-vps/config.env')
+                   | regex_search('(?m)^NTFY_BASE_URL=[\"\\x27]?([^\"\\x27\\s]+)', '\\1') | first }}"
+ntfy_host: "{{ ntfy_base_url | urlsplit('hostname') }}"
+
+# --- monitoring ---------------------------------------------------------------------------------
+monitoring_host: vps
+ingest_url: "{{ ntfy_base_url }}/_ingest"   # only used by agents on other hosts
+scrape_interval: 60s
+alert_topic: alerts
+
+public_ipv4: "{{ hostvars[monitoring_host].ansible_facts.default_ipv4.address | default('') }}"
+public_ipv6: "{{ hostvars[monitoring_host].ansible_facts.default_ipv6.address | default('') }}"
+
+probes_http:
+  - "{{ ntfy_base_url }}/v1/health"
+probes_icmp: []
+dns_names: ["{{ ntfy_host }}"]
+dns_resolvers: [1.1.1.1, 9.9.9.9, 8.8.8.8]
+dns_authoritative: []
+watched_domains: ["{{ ntfy_host.split('.')[-2:] | join('.') }}"]
+
+# --- per host -----------------------------------------------------------------------------------
+podman_exporter_base_port: 9882    # + index of the stack in `stacks`
+ping_group_range: "0 2147483647"   # ping sockets for all users (ICMP probes)
+
+images:
+  podman_exporter: quay.io/navidys/prometheus-podman-exporter:v1.21.2

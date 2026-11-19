@@ -1,0 +1,58 @@
+# Step 4: SSH hardening. Key-only login, no agent forwarding.
+# New ideas: validate (check a file before it goes live), handlers (reload only when something
+# changed), assert (stop the run before it can do damage).
+#
+#   ansible-playbook site.yml --check --diff
+#   ansible-playbook site.yml
+#   ansible-playbook cleanup.yml
+- name: SSH
+  hosts: vps
+  become: true
+
+  vars:
+    ssh_user: "{{ ansible_user | default(ansible_facts.env.SUDO_USER | default('root')) }}"
+
+  tasks:
+    # Disabling password login without a working key would lock you out. Check first.
+    - name: Look up the user Ansible connects as
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ ssh_user }}"
+
+    - name: Check that user has an authorized key
+      ansible.builtin.stat:
+        path: "{{ ansible_facts.getent_passwd[ssh_user][4] }}/.ssh/authorized_keys"   # [4] = home dir
+      register: authorized_keys
+
+    - name: Refuse to disable password login without a key
+      ansible.builtin.assert:
+        that: authorized_keys.stat.exists and authorized_keys.stat.size > 0
+        fail_msg: >-
+          {{ ssh_user }} has no ~/.ssh/authorized_keys; disabling password login would lock you out.
+          Run ssh-copy-id first.
+
+    - name: Key-only login, no agent forwarding
+      ansible.builtin.copy:
+        # sshd reads /etc/ssh/sshd_config.d/*.conf in name order and the FIRST value of a setting
+        # wins, so "10-" beats e.g. cloud-init's "50-cloud-init.conf".
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        content: |
+          # Managed by ansible-guide. Files in sshd_config.d come first, so these win.
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PermitRootLogin prohibit-password
+          # A compromised server must not be able to use your SSH agent.
+          AllowAgentForwarding no
+          X11Forwarding no
+        mode: "0644"
+        validate: /usr/sbin/sshd -t -f %s     # a broken file is never written
+      notify: reload sshd                      # queue the handler, only if this task changed
+
+  # Handlers run once, at the end of the play, and only if a task notified them.
+  # Reload (not restart): your open SSH session stays up.
+  handlers:
+    - name: Reload sshd
+      ansible.builtin.systemd_service:
+        name: ssh
+        state: reloaded
+      listen: reload sshd
