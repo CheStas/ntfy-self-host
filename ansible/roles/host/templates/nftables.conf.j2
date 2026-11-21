@@ -31,9 +31,14 @@ table inet host_fw {
     {{ p.proto }} dport {{ p.port }} accept
 {%   endif %}
 {% endfor %}
+{% for p in firewall_open_ports %}
+{%   set parts = (p ~ '/tcp').split('/') %}
+    {{ parts[1] }} dport {{ parts[0] }} accept
+{% endfor %}
   }
-
-  chain forward {
-    type filter hook forward priority filter; policy drop;
-  }
+  # No forward chain on purpose: rootful Docker forwards published ports through it, and a
+  # "policy drop" there would cut off containers started by hand.
+  # chain forward {
+  #  type filter hook forward priority filter; policy drop;
+  # }
 }

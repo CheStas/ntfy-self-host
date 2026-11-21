@@ -8,7 +8,7 @@
 # must never be down together. Container versions are pinned in the compose files; to update one,
 # change the tag there and run deploy.yml. Security patches also install daily (unattended-upgrades).
 - name: Upgrade
-  hosts: all
+  hosts: vps
   become: true
   serial: 1
   max_fail_percentage: 0

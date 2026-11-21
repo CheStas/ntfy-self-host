@@ -2,3 +2,5 @@
 stacks: [ntfy-vps, monitoring, kuma, caddy]
 
 fail2ban_enabled: true
+firewall_open_ports:
+  - 55888/udp

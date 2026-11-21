@@ -24,7 +24,7 @@ public_ipv6: "{{ hostvars[monitoring_host].ansible_facts.default_ipv6.address | 
 
 probes_http:                       # probed from the VPS (blackbox) and from every other host (agent)
   - "{{ ntfy_base_url }}/v1/health"
-probes_icmp: []                    # e.g. [home.example.net]: your home WAN (DDNS name or IP)
+probes_icmp: []                    # e.g. [home.example.com]: your home WAN (DDNS name or IP)
 dns_names: ["{{ ntfy_host }}"]     # A/AAAA must equal public_ipv4/public_ipv6
 dns_resolvers: [1.1.1.1, 9.9.9.9, 8.8.8.8]
 dns_authoritative: []              # your domain's name servers, e.g. [ns1.provider.net]

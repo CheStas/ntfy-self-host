@@ -1,4 +1,4 @@
-# Inbound: SSH + every public port of this host's stacks; everything else dropped.
+# Inbound: SSH + firewall_open_ports + every public port of this host's stacks; everything else dropped.
 # Rootless podman adds no host rules (port forwarding is pasta, a normal listening process), so the
 # input chain sees real client traffic. Only our own table is replaced, fail2ban's stays intact.
 - name: Write firewall rules

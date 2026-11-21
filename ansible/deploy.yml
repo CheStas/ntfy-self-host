@@ -6,7 +6,7 @@
 #
 # Needs only ansible-core on your machine. Run ../init.sh once first (secrets).
 - name: Deploy
-  hosts: all
+  hosts: vps
   become: true
 
   pre_tasks:
