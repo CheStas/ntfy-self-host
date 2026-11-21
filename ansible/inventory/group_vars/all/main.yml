@@ -7,6 +7,11 @@ stacks: []                         # per host, in host_vars
 ntfy_base_url: "{{ lookup('file', stacks_root ~ '/ntfy-vps/config.env')
                    | regex_search('(?m)^NTFY_BASE_URL=[\"\\x27]?([^\"\\x27\\s]+)', '\\1') | first }}"
 ntfy_host: "{{ ntfy_base_url | urlsplit('hostname') }}"
+# Public names this host's own Caddy serves. Rootless containers can't reach their host's public IP
+# (pasta gives the container that same address, so the connection never leaves it: ECONNREFUSED).
+# Each container gets these names mapped to the host instead (AddHost=<name>:host-gateway), so
+# Alertmanager, Kuma and blackbox can use the normal https:// URL.
+local_names: "{{ [ntfy_host] if 'caddy' in stacks and 'ntfy-vps' in stacks else [] }}"
 
 # --- monitoring ---------------------------------------------------------------------------------
 monitoring_host: vps               # inventory name of the host running the monitoring stack
@@ -37,6 +42,7 @@ firewall_open_ports: []           # extra inbound ports, e.g. [8443, 51820/udp]
 udp_forwards: []                   # socat UDP forwards, see host_vars/vps.yml; ports opened automatically
 ssh_harden: true                  # key-only SSH; refuses to run if the connecting user has no key
 fail2ban_enabled: false            # true on the VPS (host_vars)
+textfile_dir: /var/lib/node-textfile # *.prom for Alloy: sessions, fail2ban, reboot/apt (tasks/textfile.yml)
 podman_exporter_base_port: 9882    # + index of the stack in `stacks`
 ping_group_range: "0 2147483647"   # ping sockets for all users (ICMP through rootless networking)
 

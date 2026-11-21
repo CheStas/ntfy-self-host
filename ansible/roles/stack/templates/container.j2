@@ -25,6 +25,10 @@ Image={{ svc.image }}
 Network=host
 {% else %}
 Network={{ network }}.network
+{# The host's own public names point at the host (group_vars: local_names). #}
+{% for n in local_names %}
+AddHost={{ n }}:host-gateway
+{% endfor %}
 {% endif %}
 {% if svc.user is defined %}
 User={{ svc.user }}

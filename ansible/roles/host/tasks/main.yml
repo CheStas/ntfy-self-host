@@ -69,5 +69,8 @@
   ansible.builtin.import_tasks: fail2ban.yml
   when: fail2ban_enabled
 
+- name: Textfile metrics (sessions, fail2ban, reboot/apt)
+  ansible.builtin.import_tasks: textfile.yml
+
 - name: Agent (Grafana Alloy)
   ansible.builtin.import_tasks: alloy.yml

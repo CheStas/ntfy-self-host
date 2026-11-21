@@ -34,6 +34,16 @@
         }
       },
       {
+        "name": "unit",
+        "label": "Unit filter (regex)",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      },
+      {
         "name": "search",
         "label": "Log filter (regex)",
         "type": "textbox",
@@ -116,7 +126,7 @@
       "gridPos": {
         "x": 0,
         "y": 1,
-        "w": 6,
+        "w": 4,
         "h": 4
       }
     },
@@ -168,9 +178,67 @@
       },
       "id": 3,
       "gridPos": {
-        "x": 6,
+        "x": 4,
         "y": 1,
-        "w": 6,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Logged in now",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "count by (host) (host_login_session_start_time_seconds{host=~\"$host\"}) or sum by (host) (up{job=\"node\", host=~\"$host\"}) * 0",
+          "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 4,
+      "gridPos": {
+        "x": 8,
+        "y": 1,
+        "w": 4,
         "h": 4
       }
     },
@@ -224,11 +292,78 @@
         "graphMode": "none",
         "textMode": "value_and_name"
       },
-      "id": 4,
+      "id": 5,
       "gridPos": {
         "x": 12,
         "y": 1,
-        "w": 6,
+        "w": 4,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Updates pending / reboot",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "host_apt_upgrades_pending{host=~\"$host\"}",
+          "legendFormat": "{{host}} updates",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "host_reboot_required{host=~\"$host\"}",
+          "legendFormat": "{{host}} reboot",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 6,
+      "gridPos": {
+        "x": 16,
+        "y": 1,
+        "w": 4,
         "h": 4
       }
     },
@@ -282,12 +417,112 @@
         "graphMode": "none",
         "textMode": "value_and_name"
       },
-      "id": 5,
+      "id": 7,
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 1,
-        "w": 6,
+        "w": 4,
         "h": 4
+      }
+    },
+    {
+      "type": "table",
+      "title": "Logged in now",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (host, user, remote_host, tty, service) (time() - host_login_session_start_time_seconds{host=~\"$host\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "For"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "For"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "For"
+          }
+        ]
+      },
+      "id": 8,
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 10,
+        "h": 6
+      }
+    },
+    {
+      "type": "logs",
+      "title": "SSH logins and sudo",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "{host=~\"$host\"} |~ \"Accepted (publickey|password|keyboard-interactive)|sudo.*COMMAND=\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "id": 9,
+      "gridPos": {
+        "x": 10,
+        "y": 5,
+        "w": 14,
+        "h": 6
       }
     },
     {
@@ -328,10 +563,10 @@
           "mode": "multi"
         }
       },
-      "id": 6,
+      "id": 10,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 11,
         "w": 8,
         "h": 8
       }
@@ -374,10 +609,10 @@
           "mode": "multi"
         }
       },
-      "id": 7,
+      "id": 11,
       "gridPos": {
         "x": 8,
-        "y": 5,
+        "y": 11,
         "w": 8,
         "h": 8
       }
@@ -420,10 +655,10 @@
           "mode": "multi"
         }
       },
-      "id": 8,
+      "id": 12,
       "gridPos": {
         "x": 16,
-        "y": 5,
+        "y": 11,
         "w": 8,
         "h": 8
       }
@@ -466,10 +701,10 @@
           "mode": "multi"
         }
       },
-      "id": 9,
+      "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 19,
         "w": 8,
         "h": 8
       }
@@ -521,10 +756,10 @@
           "mode": "multi"
         }
       },
-      "id": 10,
+      "id": 14,
       "gridPos": {
         "x": 8,
-        "y": 13,
+        "y": 19,
         "w": 8,
         "h": 8
       }
@@ -576,10 +811,10 @@
           "mode": "multi"
         }
       },
-      "id": 11,
+      "id": 15,
       "gridPos": {
         "x": 16,
-        "y": 13,
+        "y": 19,
         "w": 8,
         "h": 8
       }
@@ -631,17 +866,17 @@
           "mode": "multi"
         }
       },
-      "id": 12,
+      "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 27,
         "w": 12,
         "h": 6
       }
     },
     {
       "type": "timeseries",
-      "title": "Agent: samples waiting to be sent",
+      "title": "Agent: samples waiting / failing to send",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -653,7 +888,468 @@
             "uid": "prometheus"
           },
           "expr": "sum by (host) (prometheus_remote_storage_samples_pending{host=~\"$host\"})",
+          "legendFormat": "{{host}} pending",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (host) (rate(prometheus_remote_storage_samples_failed_total{host=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host}} failed/s",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 17,
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "type": "row",
+      "title": "Security (fail2ban)",
+      "id": 18,
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "type": "stat",
+      "title": "fail2ban",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "fail2ban_up{host=~\"$host\"}",
           "legendFormat": "{{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red"
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "down",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "running",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 19,
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Banned now",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "fail2ban_banned_current{host=~\"$host\"}",
+          "legendFormat": "{{host}} {{jail}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 20,
+      "gridPos": {
+        "x": 6,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Failing now (within findtime)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "fail2ban_failed_current{host=~\"$host\"}",
+          "legendFormat": "{{host}} {{jail}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 21,
+      "gridPos": {
+        "x": 12,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Bans since fail2ban start",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "fail2ban_banned_total{host=~\"$host\"}",
+          "legendFormat": "{{host}} {{jail}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      },
+      "id": 22,
+      "gridPos": {
+        "x": 18,
+        "y": 34,
+        "w": 6,
+        "h": 4
+      }
+    },
+    {
+      "type": "table",
+      "title": "Banned IPs",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (host, jail, ip) (fail2ban_banned_ip{host=~\"$host\"})",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "id": 23,
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 7,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Top offending IPs (time range)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "topk(20, sum by (host, jail, ip) (count_over_time({unit=\"fail2ban.service\", host=~\"$host\"} |~ \"Found\" | regexp `\\[(?P<jail>[^\\]]+)\\]\\s+Found (?P<ip>\\S+)` [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Count"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Count",
+            "desc": true
+          }
+        ]
+      },
+      "id": 24,
+      "gridPos": {
+        "x": 7,
+        "y": 38,
+        "w": 7,
+        "h": 8
+      }
+    },
+    {
+      "type": "logs",
+      "title": "Ban / unban events",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "{unit=\"fail2ban.service\", host=~\"$host\"} |~ \"\\\\] (Restore )?(Ban|Unban) \""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      },
+      "id": 25,
+      "gridPos": {
+        "x": 14,
+        "y": 38,
+        "w": 10,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Failed attempts",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (host, jail) (increase(fail2ban_failed_total{host=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host}} {{jail}}",
           "refId": "A"
         }
       ],
@@ -677,21 +1373,223 @@
           "mode": "multi"
         }
       },
-      "id": 13,
+      "id": 26,
+      "gridPos": {
+        "x": 0,
+        "y": 46,
+        "w": 12,
+        "h": 6
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Bans",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (host, jail) (increase(fail2ban_banned_total{host=~\"$host\"}[$__rate_interval]))",
+          "legendFormat": "{{host}} {{jail}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 27,
       "gridPos": {
         "x": 12,
-        "y": 21,
+        "y": 46,
         "w": 12,
         "h": 6
       }
     },
     {
       "type": "row",
-      "title": "Containers",
-      "id": 14,
+      "title": "Systemd units (system manager; rootless containers are under Containers)",
+      "id": 28,
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 52,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "type": "table",
+      "title": "Units (filter: $unit)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (host, name) (\n  node_systemd_unit_state{state=\"inactive\", name=~\".*$unit.*\", host=~\"$host\"} * 1\n  or node_systemd_unit_state{state=\"active\", name=~\".*$unit.*\", host=~\"$host\"} * 2\n  or node_systemd_unit_state{state=\"activating\", name=~\".*$unit.*\", host=~\"$host\"} * 3\n  or node_systemd_unit_state{state=\"deactivating\", name=~\".*$unit.*\", host=~\"$host\"} * 4\n  or node_systemd_unit_state{state=\"failed\", name=~\".*$unit.*\", host=~\"$host\"} * 5\n)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (host, name) (time() - node_systemd_unit_start_time_seconds{name=~\".*$unit.*\", host=~\"$host\"} > 0)",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (host, name) (node_systemd_service_restart_total{name=~\".*$unit.*\", host=~\"$host\"})",
+          "legendFormat": "",
+          "refId": "C",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "State",
+              "Value #B": "Active for",
+              "Value #C": "Restarts"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "inactive",
+                        "color": "text",
+                        "index": 0
+                      },
+                      "2": {
+                        "text": "active",
+                        "color": "green",
+                        "index": 1
+                      },
+                      "3": {
+                        "text": "activating",
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "4": {
+                        "text": "deactivating",
+                        "color": "orange",
+                        "index": 3
+                      },
+                      "5": {
+                        "text": "failed",
+                        "color": "red",
+                        "index": 4
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Active for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "State",
+            "desc": true
+          }
+        ]
+      },
+      "id": 29,
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 24,
+        "h": 10
+      }
+    },
+    {
+      "type": "row",
+      "title": "Containers",
+      "id": 30,
+      "gridPos": {
+        "x": 0,
+        "y": 63,
         "w": 24,
         "h": 1
       },
@@ -748,17 +1646,155 @@
           "options": {
             "excludeByName": {
               "Time": true
+            },
+            "renameByName": {
+              "Value #A": "State",
+              "Value #B": "Health",
+              "Value #C": "Up for"
             }
           }
         }
       ],
-      "options": {
-        "showHeader": true
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "created",
+                        "color": "blue",
+                        "index": 1
+                      },
+                      "1": {
+                        "text": "initialized",
+                        "color": "blue",
+                        "index": 2
+                      },
+                      "2": {
+                        "text": "running",
+                        "color": "green",
+                        "index": 3
+                      },
+                      "3": {
+                        "text": "stopped",
+                        "color": "orange",
+                        "index": 4
+                      },
+                      "4": {
+                        "text": "paused",
+                        "color": "orange",
+                        "index": 5
+                      },
+                      "5": {
+                        "text": "exited",
+                        "color": "red",
+                        "index": 6
+                      },
+                      "6": {
+                        "text": "removing",
+                        "color": "orange",
+                        "index": 7
+                      },
+                      "7": {
+                        "text": "stopping",
+                        "color": "orange",
+                        "index": 8
+                      },
+                      "-1": {
+                        "text": "unknown",
+                        "color": "text",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Health"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "healthy",
+                        "color": "green",
+                        "index": 1
+                      },
+                      "1": {
+                        "text": "unhealthy",
+                        "color": "red",
+                        "index": 2
+                      },
+                      "2": {
+                        "text": "starting",
+                        "color": "blue",
+                        "index": 3
+                      },
+                      "-1": {
+                        "text": "no check",
+                        "color": "text",
+                        "index": 0
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Up for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
       },
-      "id": 15,
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "id": 31,
       "gridPos": {
         "x": 0,
-        "y": 28,
+        "y": 64,
         "w": 24,
         "h": 8
       }
@@ -801,10 +1837,10 @@
           "mode": "multi"
         }
       },
-      "id": 16,
+      "id": 32,
       "gridPos": {
         "x": 0,
-        "y": 36,
+        "y": 72,
         "w": 12,
         "h": 8
       }
@@ -847,10 +1883,10 @@
           "mode": "multi"
         }
       },
-      "id": 17,
+      "id": 33,
       "gridPos": {
         "x": 12,
-        "y": 36,
+        "y": 72,
         "w": 12,
         "h": 8
       }
@@ -858,10 +1894,10 @@
     {
       "type": "row",
       "title": "Probes",
-      "id": 18,
+      "id": 34,
       "gridPos": {
         "x": 0,
-        "y": 44,
+        "y": 80,
         "w": 24,
         "h": 1
       },
@@ -869,7 +1905,7 @@
     },
     {
       "type": "table",
-      "title": "Probe status (1 = ok)",
+      "title": "Probe status",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -880,7 +1916,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "probe_success",
+          "expr": "max by (host, probe, instance, module) (probe_success)",
           "legendFormat": "",
           "refId": "A",
           "instant": true,
@@ -896,17 +1932,61 @@
           "options": {
             "excludeByName": {
               "Time": true
+            },
+            "renameByName": {
+              "Value": "Status"
             }
           }
         }
       ],
-      "options": {
-        "showHeader": true
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Status"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "0": {
+                        "text": "failing",
+                        "color": "red",
+                        "index": 0
+                      },
+                      "1": {
+                        "text": "ok",
+                        "color": "green",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
       },
-      "id": 19,
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "id": 35,
       "gridPos": {
         "x": 0,
-        "y": 45,
+        "y": 81,
         "w": 12,
         "h": 8
       }
@@ -964,10 +2044,10 @@
         "graphMode": "none",
         "textMode": "value_and_name"
       },
-      "id": 20,
+      "id": 36,
       "gridPos": {
         "x": 12,
-        "y": 45,
+        "y": 81,
         "w": 6,
         "h": 8
       }
@@ -1025,10 +2105,10 @@
         "graphMode": "none",
         "textMode": "value_and_name"
       },
-      "id": 21,
+      "id": 37,
       "gridPos": {
         "x": 18,
-        "y": 45,
+        "y": 81,
         "w": 6,
         "h": 8
       }
@@ -1071,21 +2151,215 @@
           "mode": "multi"
         }
       },
-      "id": 22,
+      "id": 38,
       "gridPos": {
         "x": 0,
-        "y": 53,
+        "y": 89,
         "w": 24,
         "h": 7
       }
     },
     {
       "type": "row",
-      "title": "ntfy",
-      "id": 23,
+      "title": "Web (Caddy access log)",
+      "id": 39,
       "gridPos": {
         "x": 0,
-        "y": 60,
+        "y": 96,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "Requests by status",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "sum by (status) (count_over_time({container=\"caddy\", host=~\"$host\"} | json status=\"status\", ip=\"request.remote_ip\", path=\"request.uri\" | __error__=\"\" | status!=\"\" [$__interval]))",
+          "legendFormat": "{{status}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 40,
+      "gridPos": {
+        "x": 0,
+        "y": 97,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Top clients (time range)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "topk(15, sum by (ip) (count_over_time({container=\"caddy\", host=~\"$host\"} | json status=\"status\", ip=\"request.remote_ip\", path=\"request.uri\" | __error__=\"\" | ip!=\"\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Count"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Count",
+            "desc": true
+          }
+        ]
+      },
+      "id": 41,
+      "gridPos": {
+        "x": 12,
+        "y": 97,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "type": "table",
+      "title": "Errors 4xx/5xx by path (time range)",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "topk(15, sum by (status, path) (count_over_time({container=\"caddy\", host=~\"$host\"} | json status=\"status\", ip=\"request.remote_ip\", path=\"request.uri\" | __error__=\"\" | status=~\"[45]..\" [$__range])))",
+          "queryType": "instant"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "labelsToFields"
+        },
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byType",
+              "options": "number"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Count"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Count",
+            "desc": true
+          }
+        ]
+      },
+      "id": 42,
+      "gridPos": {
+        "x": 18,
+        "y": 97,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "type": "row",
+      "title": "ntfy",
+      "id": 43,
+      "gridPos": {
+        "x": 0,
+        "y": 105,
         "w": 24,
         "h": 1
       },
@@ -1129,10 +2403,10 @@
           "mode": "multi"
         }
       },
-      "id": 24,
+      "id": 44,
       "gridPos": {
         "x": 0,
-        "y": 61,
+        "y": 106,
         "w": 8,
         "h": 7
       }
@@ -1175,10 +2449,10 @@
           "mode": "multi"
         }
       },
-      "id": 25,
+      "id": 45,
       "gridPos": {
         "x": 8,
-        "y": 61,
+        "y": 106,
         "w": 8,
         "h": 7
       }
@@ -1221,21 +2495,437 @@
           "mode": "multi"
         }
       },
-      "id": 26,
+      "id": 46,
       "gridPos": {
         "x": 16,
-        "y": 61,
+        "y": 106,
         "w": 8,
         "h": 7
       }
     },
     {
       "type": "row",
-      "title": "Logs",
-      "id": 27,
+      "title": "Monitoring stack",
+      "id": 47,
       "gridPos": {
         "x": 0,
-        "y": 68,
+        "y": 113,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "type": "timeseries",
+      "title": "Prometheus storage (limit 3 GB)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "prometheus_tsdb_storage_blocks_bytes",
+          "legendFormat": "blocks",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "prometheus_tsdb_wal_storage_size_bytes",
+          "legendFormat": "WAL",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 48,
+      "gridPos": {
+        "x": 0,
+        "y": 114,
+        "w": 8,
+        "h": 7
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Loki: bytes received",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum (rate(loki_distributor_bytes_received_total[$__rate_interval]))",
+          "legendFormat": "received",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 49,
+      "gridPos": {
+        "x": 8,
+        "y": 114,
+        "w": 8,
+        "h": 7
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Log lines by level",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "refId": "A",
+          "expr": "sum by (level) (count_over_time({host=~\"$host\"} [$__interval]))",
+          "legendFormat": "{{level}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 50,
+      "gridPos": {
+        "x": 16,
+        "y": 114,
+        "w": 8,
+        "h": 7
+      }
+    },
+    {
+      "type": "row",
+      "title": "Alerts",
+      "id": 51,
+      "gridPos": {
+        "x": 0,
+        "y": 121,
+        "w": 24,
+        "h": 1
+      },
+      "collapsed": false
+    },
+    {
+      "type": "table",
+      "title": "Active alerts",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (alertname, severity, host, instance) (ALERTS{alertstate=\"pending\", alertname!=\"Watchdog\"} or ALERTS{alertstate=\"firing\", alertname!=\"Watchdog\"} * 2)",
+          "legendFormat": "",
+          "refId": "A",
+          "instant": true,
+          "format": "table"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (alertname, severity, host, instance) (time() - ALERTS_FOR_STATE{alertname!=\"Watchdog\"})",
+          "legendFormat": "",
+          "refId": "B",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge"
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "State",
+              "Value #B": "Active for"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "State"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "pending",
+                        "color": "orange",
+                        "index": 0
+                      },
+                      "2": {
+                        "text": "firing",
+                        "color": "red",
+                        "index": 1
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Active for"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "s"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "State",
+            "desc": true
+          }
+        ]
+      },
+      "id": 52,
+      "gridPos": {
+        "x": 0,
+        "y": 122,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Alert history (firing)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (alertname, host) (ALERTS{alertstate=\"firing\", alertname!=\"Watchdog\"})",
+          "legendFormat": "{{alertname}} {{host}}",
+          "refId": "A"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "fillOpacity": 80
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "firing",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "id": 53,
+      "gridPos": {
+        "x": 12,
+        "y": 122,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Alertmanager → ntfy notifications",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (integration) (increase(alertmanager_notifications_total[$__rate_interval]))",
+          "legendFormat": "sent {{integration}}",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (integration) (increase(alertmanager_notifications_failed_total[$__rate_interval]))",
+          "legendFormat": "failed {{integration}}",
+          "refId": "B"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "failed.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "id": 54,
+      "gridPos": {
+        "x": 0,
+        "y": 130,
+        "w": 24,
+        "h": 6
+      }
+    },
+    {
+      "type": "row",
+      "title": "Logs",
+      "id": 55,
+      "gridPos": {
+        "x": 0,
+        "y": 136,
         "w": 24,
         "h": 1
       },
@@ -1264,10 +2954,10 @@
         "sortOrder": "Descending",
         "enableLogDetails": true
       },
-      "id": 28,
+      "id": 56,
       "gridPos": {
         "x": 0,
-        "y": 69,
+        "y": 137,
         "w": 24,
         "h": 12
       }

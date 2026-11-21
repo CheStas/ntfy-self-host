@@ -21,7 +21,16 @@ On every host (`host` role, native packages, not containers):
 |---|---|
 | **Agent** (Alloy, see below) | Collects host metrics + all journald logs, pushes to Prometheus/Loki |
 | **prometheus-podman-exporter** | Per-container state, health, CPU and memory. One container per stack user (rootless Podman is per user; not packaged for Debian 13), on `127.0.0.1:<9882 + stack index>`, scraped by the local agent |
-| **fail2ban** (VPS) | sshd jail via the systemd journal backend; Caddy jail for repeated 401s on the ingest endpoint. Caddy runs rootless, so it logs to a per-user journal: that jail reads all journals (`journalflags=1`; the default is system only). Bans in nftables |
+| **fail2ban** (VPS) | sshd jail via the systemd journal backend; Caddy jail for repeated 401s on the ingest endpoint. Caddy runs rootless, so it logs to a per-user journal: that jail reads all journals (`journalflags=1`; the default is system only). Bans in nftables. Logs to the journal (`logtarget = SYSTEMD-JOURNAL`), so Loki has the Ban/Found lines |
+| **textfile-metrics** (timer, every minute) | Facts node_exporter can't see, as `*.prom` files in `textfile_dir` for Alloy's textfile collector: login sessions (`host_login_session_start_time_seconds`: user, remote host, tty), fail2ban jails and banned IPs (`fail2ban_*`), `host_reboot_required`, `host_apt_upgrades_pending` |
+
+### Containers reaching the VPS's own public name
+
+Rootless Podman (pasta) gives the containers the host's own public address. A container that connects to
+`https://<ntfy host>` on the same VPS therefore talks to itself: `ECONNREFUSED <public IPv4>:443`, plus
+`ENETUNREACH` for IPv6. Every container on a host whose Caddy serves the name gets
+`AddHost=<name>:host-gateway` (`local_names` in group_vars), so the name points at the host and Caddy answers.
+Alertmanager, Kuma and blackbox all keep using the normal public URL. `localhost` would not work: inside a container it is the container itself.
 
 **Every host pushes, including the VPS.** On the VPS, the agent pushes to `127.0.0.1` instead of
 the public URL. Prometheus scrapes only itself, and every host has the same agent setup.
