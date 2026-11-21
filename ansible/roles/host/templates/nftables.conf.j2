@@ -14,6 +14,9 @@ table inet host_fw {
     iif lo accept
     meta l4proto icmp accept
     meta l4proto ipv6-icmp accept     # neighbour discovery, router advertisements
+    # DHCPv6 replies: the request goes to a multicast address, so conntrack never matches the reply.
+    # Without this the VPS loses its IPv6 address/route when the lease runs out.
+    ip6 saddr fe80::/10 udp sport 547 udp dport 546 accept comment "dhcpv6 client"
 
     tcp dport {{ ssh_port }} accept comment "ssh"
 {% for p in public_ports | unique | sort(attribute='port') %}
@@ -34,6 +37,9 @@ table inet host_fw {
 {% for p in firewall_open_ports %}
 {%   set parts = (p ~ '/tcp').split('/') %}
     {{ parts[1] }} dport {{ parts[0] }} accept
+{% endfor %}
+{% for f in udp_forwards %}
+    udp dport {{ f.listen_port }} accept comment "forward {{ f.name }}"
 {% endfor %}
   }
   # No forward chain on purpose: rootful Docker forwards published ports through it, and a

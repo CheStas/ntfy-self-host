@@ -33,7 +33,9 @@ watched_domains: ["{{ ntfy_host.split('.')[-2:] | join('.') }}"]   # registratio
 # --- host ---------------------------------------------------------------------------------------
 firewall_enabled: true
 firewall_port_sources: {}          # {port: [source CIDRs]}; unlisted public ports are open to all
-ssh_harden: true                   # key-only SSH; refuses to run if the connecting user has no key
+firewall_open_ports: []           # extra inbound ports, e.g. [8443, 51820/udp]
+udp_forwards: []                   # socat UDP forwards, see host_vars/vps.yml; ports opened automatically
+ssh_harden: true                  # key-only SSH; refuses to run if the connecting user has no key
 fail2ban_enabled: false            # true on the VPS (host_vars)
 podman_exporter_base_port: 9882    # + index of the stack in `stacks`
 ping_group_range: "0 2147483647"   # ping sockets for all users (ICMP through rootless networking)

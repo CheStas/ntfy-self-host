@@ -57,6 +57,10 @@
   ansible.builtin.import_tasks: firewall.yml
   when: firewall_enabled
 
+- name: UDP forwards (socat)
+  ansible.builtin.import_tasks: forwards.yml
+  when: udp_forwards | length > 0
+
 - name: SSH
   ansible.builtin.import_tasks: ssh.yml
   when: ssh_harden

@@ -2,5 +2,14 @@
 stacks: [ntfy-vps, monitoring, kuma, caddy]
 
 fail2ban_enabled: true
-firewall_open_ports:
-  - 55888/udp
+firewall_open_ports: []
+
+# WireGuard for IPv4-only clients: VPS :55888 (IPv4) -> OPNsense :51820 (IPv6). Firewall port opened automatically.
+udp_forwards:
+  - name: wireguard              # unit: wireguard-forward.service (replaces the hand-made one)
+    listen_port: 55888
+    target_host: home.example.net
+    target_port: 51820
+    listen_family: 4             # 4, 6, or '' for both
+    target_family: 6
+    idle_timeout: 300            # seconds; ends idle per-client socat children

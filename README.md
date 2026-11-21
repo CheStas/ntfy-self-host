@@ -109,6 +109,10 @@ More levels (running a container locally, `--check` against your own machine, a 
 - Sysctl: unprivileged ports from the lowest port any stack needs (VPS: 80), and ping sockets for all users (ICMP probes).
 - **Firewall** (nftables): SSH plus every public port of the host's stacks. Ports bound to `127.0.0.1` are never
   opened. `firewall_port_sources` limits a port to given sources (home: 8080 from the router only).
+  `firewall_open_ports` adds extra ports (`[8443, 51820/udp]`).
+- **UDP forwards** (`udp_forwards`, VPS: WireGuard for IPv4-only clients, `:55888` → OPNsense `:51820` over IPv6):
+  one socat unit per entry (`<name>-forward.service`), listen port opened in the firewall. Idle per-client
+  socat children exit after `idle_timeout` (default 300 s), so a stale one can't keep a client cut off.
 - **SSH**: key-only, no agent forwarding. It refuses to apply if the user Ansible connects as has no
   `authorized_keys`, so a run can't lock you out.
 - **fail2ban** (VPS): sshd, and repeated bad tokens on the ingest endpoint.
