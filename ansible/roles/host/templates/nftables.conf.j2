@@ -20,7 +20,7 @@ table inet host_fw {
 
     tcp dport {{ ssh_port }} accept comment "ssh"
 {% for p in public_ports | unique | sort(attribute='port') %}
-{%   set src = firewall_port_sources[p.port] | default(firewall_port_sources[p.port | string] | default([])) %}
+# {%   set src = firewall_port_sources[p.port] | default(firewall_port_sources[p.port | string] | default([])) %}
 {%   if src %}
 {%     set v4 = src | reject('search', ':') | list %}
 {%     set v6 = src | select('search', ':') | list %}
