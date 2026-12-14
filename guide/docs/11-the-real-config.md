@@ -61,7 +61,7 @@ ansible-playbook deploy.yml [-l vps]
 - **`upgrade.yml`**: `serial: 1`, reboots if needed, waits until every stack is active (healthy)
   before the next host.
 
-The README's [*What deploy.yml does*](https://github.com/CheStas/ntfy-self-host#what-deployyml-does)
+[*What deploy.yml does*](https://github.com/CheStas/ntfy-self-host/blob/main/docs/architecture.md#what-deployyml-does)
 is the reference list.
 
 ## Switching the VPS over
@@ -121,7 +121,7 @@ ansible-playbook deploy.yml -l vps
 
 While the VPS is down, the router's HAProxy sends messages to the home server (if it's deployed
 already). Nothing is lost; backfill copies them to the VPS later. That's the whole point of the
-design in the README.
+design in [docs/ntfy.md](https://github.com/CheStas/ntfy-self-host/blob/main/docs/ntfy.md).
 
 ### 4. Verify
 
@@ -151,5 +151,5 @@ where it left off.
 ### 5. Afterwards
 
 - Home: a fresh Raspberry Pi OS 13 → `ansible-playbook deploy.yml -l home`.
-- Router: HAProxy, as in the README.
+- Router: HAProxy, as in [docs/ntfy.md](https://github.com/CheStas/ntfy-self-host/blob/main/docs/ntfy.md#router-haproxy-on-opnsense).
 - From now on: [Maintain it](./maintain).

@@ -16,7 +16,7 @@
 	}
 {%   if inventory_hostname == monitoring_host %}
 
-	# Agents on other hosts push metrics and logs here (docs/monitoring.md, option B1).
+	# Agents on other hosts push metrics and logs here (docs/connectivity.md).
 	handle_path /_ingest/* {
 		@token header Authorization "Bearer {{ ingest_token }}"
 		handle @token {
